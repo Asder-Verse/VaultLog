@@ -1,0 +1,168 @@
+<h1>VaultLog — Integration Guide</h1>
+<p><b>Audience:</b> Android engineers integrating VaultLog into a host app &nbsp;·&nbsp; <b>Version:</b> matches library 0.1.x &nbsp;·&nbsp; <b>Estimated time:</b> ~30 minutes</p>
+
+<h2>1. Prerequisites</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+  <tr><th>Requirement</th><th>Minimum</th></tr>
+  <tr><td>minSdk</td><td>23</td></tr>
+  <tr><td>AGP / Gradle</td><td>AGP 8.0+ </td></tr>
+  <tr><td>Kotlin</td><td>1.9+ (2.x supported)</td></tr>
+  <tr><td>Firebase</td><td>BoM 33+, Crashlytics enabled in the Firebase console for your app</td></tr>
+  <tr><td>Optional</td><td>Timber (any 5.x) if you want the tree adapter; WorkManager is pulled in transitively</td></tr>
+</table>
+
+<h2>2. Gradle setup</h2>
+<p>Add the internal Maven repository and the dependency. The Firebase Gradle plugins must be applied in <b>your app module</b> — VaultLog cannot do this for you, and the Crashlytics plugin's mapping-file upload only works from the app module.</p>
+<pre style="font-family:'Courier New',monospace;font-size:10pt">
+// settings.gradle.kts
+dependencyResolutionManagement {
+    repositories {
+        google(); mavenCentral()
+        maven("https://maven.yourcompany.com/releases")   // internal repo
+    }
+}
+
+// app/build.gradle.kts
+plugins {
+    id("com.android.application")
+    id("com.google.gms.google-services")          // host app owns these two
+    id("com.google.firebase.crashlytics")
+}
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.16.0"))
+    implementation("com.google.firebase:firebase-crashlytics")
+    implementation("com.vaultlog:vaultlog:0.1.0")
+}
+</pre>
+
+<h2>3. Connect VaultLog to your Firebase project</h2>
+<p>Crashlytics only binds to the <b>default</b> FirebaseApp, so VaultLog attaches to your project through that instance. Pick the mode that matches your app:</p>
+<p><b>Mode A — standard (recommended).</b> Your app already has <code>google-services.json</code> and the plugins above. The default FirebaseApp auto-initializes; VaultLog detects and uses it. Nothing to configure.</p>
+<p><b>Mode B — manual options.</b> You don't use the google-services plugin (white-label builds, dynamic config). Pass options and VaultLog initializes the default app if it's absent:</p>
+<pre style="font-family:'Courier New',monospace;font-size:10pt">
+VaultLog.init(this) {
+    firebase(
+        applicationId = "1:1234567890:android:abc123",
+        apiKey = "AIza...",
+        projectId = "your-project-id",
+    )
+}
+</pre>
+<p><b>Mode C — no Firebase.</b> Don't configure anything; VaultLog logs locally and can still upload via your <code>LogUploader</code>. The Crashlytics sink stays dormant.</p>
+
+<h2>4. Initialize</h2>
+<p>Call once in <code>Application.onCreate()</code>, in every process (init is process-aware and cheap; heavy work is deferred off the main thread):</p>
+<pre style="font-family:'Courier New',monospace;font-size:10pt">
+class HostApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        VaultLog.init(this) {
+            crashlytics { minLevel = LogLevel.INFO }      // what gets forwarded
+            localStore {
+                maxTotalBytes = 20L * 1024 * 1024          // 20 MB quota
+                retentionDays = 7
+                encrypted = true                           // Android Keystore AES-GCM, default on
+            }
+            redact(Redactors.EMAIL, Redactors.CARD_PAN, Redactors.PHONE)
+            uploader(BackendLogUploader(api))              // optional, §6
+        }
+    }
+}
+</pre>
+<table border="1" cellspacing="0" cellpadding="6">
+  <tr><th>Config</th><th>Default</th><th>Notes</th></tr>
+  <tr><td><code>crashlytics.minLevel</code></td><td>INFO</td><td>DEBUG/VERBOSE never leave the device; budget manager may raise the gate late in a session.</td></tr>
+  <tr><td><code>localStore.maxTotalBytes</code></td><td>20 MB</td><td>Global cap across sessions; oldest sessions evicted first.</td></tr>
+  <tr><td><code>localStore.retentionDays</code></td><td>7</td><td>Compliance: align with your data-retention policy.</td></tr>
+  <tr><td><code>localStore.encrypted</code></td><td>true</td><td>Turn off only for debug builds if you need adb-readable files.</td></tr>
+  <tr><td><code>enabled</code></td><td>true</td><td>Bind to Remote Config for a remote kill switch: <code>VaultLog.setEnabled(flag)</code>.</td></tr>
+</table>
+<p><b>Runtime controls.</b> Two knobs are adjustable after init, take effect immediately, and are safe to bind to server-driven flags: <code>VaultLog.setEnabled(Boolean)</code> (kill switch) and <code>VaultLog.setCrashlyticsMinLevel(LogLevel)</code> (forwarding gate). Storage knobs (quota, retention, encryption) are deliberately init-only. Recommended pattern: keep all VaultLog configuration in one host-owned bootstrap object (build-variant defaults at init + these setters for your flag system) so the library never needs touching.</p>
+
+<h2>5. Log</h2>
+<pre style="font-family:'Courier New',monospace;font-size:10pt">
+VaultLog.d("Payments", "UPI flow started orderId=$orderId")
+VaultLog.w("Payments", "mandate retry #$attempt")
+VaultLog.e("Payments", "mandate failed", throwable)
+
+// Non-fatal that respects the 8-per-session Crashlytics store:
+// first occurrence per fingerprint is reported, repeats are counted as log lines
+VaultLog.issue("mandate-failure", throwable)
+
+// Context (forwarded to Crashlytics and stamped into local session meta)
+VaultLog.setUser(userId)
+VaultLog.key("ab_bucket", "checkout_v2")
+
+// Existing Timber call sites keep working — plant the tree and change nothing:
+Timber.plant(VaultLogTree())
+</pre>
+<p>Every log call is fire-and-forget (&lt; 50 µs on your thread). Do not pre-format expensive strings for DEBUG logs; pass them as they are — the level gate is applied before persistence work.</p>
+
+<h2>6. Wire full-log upload (recommended: your backend)</h2>
+<p>Implement one interface. VaultLog handles scheduling (WorkManager), gzip, retry with backoff, and only calls you with a sealed, encrypted-at-rest file that it has already decrypted into a gzip stream for transport over your authenticated channel:</p>
+<pre style="font-family:'Courier New',monospace;font-size:10pt">
+class BackendLogUploader(private val api: DiagnosticsApi) : LogUploader {
+    override suspend fun upload(meta: SessionMeta, gzippedLog: File): UploadResult =
+        try {
+            api.uploadSessionLog(
+                sessionId = meta.sessionId,          // same ID as the Crashlytics key
+                appVersion = meta.appVersion,
+                body = gzippedLog.asRequestBody("application/gzip".toMediaType())
+            )
+            UploadResult.Success
+        } catch (t: Throwable) {
+            UploadResult.Retry(t)                    // or UploadResult.Fail(t) to drop
+        }
+}
+</pre>
+<p>Upload triggers: automatic for sessions that ended in a crash/ANR (detected at next launch); manual via <code>VaultLog.uploadCurrentSession()</code> (wire it to your "Report a problem" action); and bulk via <code>VaultLog.uploadPendingSessions()</code> — call it when your Remote Config/FCM "collect logs for this user" flag is set. Default WorkManager constraints are unmetered network + battery-not-low; override in config.</p>
+
+<h2>7. Retrieve logs when debugging</h2>
+<p>From a crash: open the report in the Crashlytics dashboard → <b>Keys</b> tab → copy <code>vaultlog_session_id</code> → fetch that object from your log store (e.g. <code>GET /diagnostics/sessions/{id}</code>) → gunzip → full chronological JSONL, including DEBUG lines that never went to Firebase. From a no-crash bug report: flag the user for collection (your Remote Config condition/FCM message), wait for next app start, then query your store by user + time range. Each line carries seq, epoch millis, level, tag, thread, and message.</p>
+
+<h2>8. R8 / ProGuard, multi-process, Play disclosure</h2>
+<p>Consumer rules ship inside the AAR — no configuration needed. Multi-process apps: call <code>init</code> in every process (guard nothing; VaultLog self-detects the process and keeps separate session files, e.g. <code>:pushservice</code> logs land in their own session). Play Data safety: declare collection of "App info and performance → Crash logs / Diagnostics", purpose "App functionality / Analytics", and note that logs are encrypted in transit and deletable (your retention). Suggested disclosure text is in the appendix of the Product Spec.</p>
+
+<h2>9. Verify the integration</h2>
+<pre style="font-family:'Courier New',monospace;font-size:10pt">
+// 1. Debug build: confirm the pipeline end-to-end
+VaultLog.selfCheck()        // logs one line per sink and reports status via logcat
+
+// 2. Force a test crash (Firebase's own recipe), relaunch, and check:
+//    - report appears in Crashlytics with the vaultlog_session_id key
+//    - your backend received the sealed session file for that ID
+Button(onClick = { throw RuntimeException("VaultLog test crash") }) { Text("Crash") }
+</pre>
+
+<h2>10. Troubleshooting</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td><code>Default FirebaseApp is not initialized</code></td><td>No google-services.json and no Mode B options</td><td>Add the JSON + plugin, or pass <code>firebase(options)</code>, or accept Mode C (local-only).</td></tr>
+  <tr><td>Logs missing on the dashboard for a session</td><td>Expected: that session had no crash/non-fatal — Crashlytics uploads logs only with a report</td><td>Use <code>issue()</code> for reportable errors, or pull the full log via the session upload path.</td></tr>
+  <tr><td>Crash rows show obfuscated frames</td><td>Crashlytics plugin missing in app module, so no mapping upload</td><td>Apply <code>com.google.firebase.crashlytics</code> in the app module (§2).</td></tr>
+  <tr><td>Duplicate lines in Crashlytics</td><td>Calling both <code>Timber</code> (with tree planted) and <code>VaultLog</code> directly, or another tree also forwarding to Crashlytics</td><td>Keep exactly one forwarding path; remove legacy <code>Crashlytics.log()</code> trees.</td></tr>
+  <tr><td>Nothing written in a secondary process</td><td><code>init</code> only called behind a main-process guard</td><td>Call <code>init</code> unconditionally in <code>Application.onCreate</code>.</td></tr>
+  <tr><td>Store wiped after device restore</td><td>Keystore master key didn't survive backup/restore; decrypt fails safe</td><td>By design — logs are diagnostics. A health event is emitted.</td></tr>
+</table>
+
+<h2>11. Migrating from direct Crashlytics logging</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+  <tr><th>Before</th><th>After</th></tr>
+  <tr><td><code>FirebaseCrashlytics.getInstance().log("msg")</code></td><td><code>VaultLog.i(TAG, "msg")</code></td></tr>
+  <tr><td><code>recordException(t)</code> in a retry loop</td><td><code>VaultLog.issue("stable-fingerprint", t)</code></td></tr>
+  <tr><td><code>setCustomKey(k, v)</code></td><td><code>VaultLog.key(k, v)</code> (passes through, also stored in session meta)</td></tr>
+  <tr><td><code>setUserId(id)</code></td><td><code>VaultLog.setUser(id)</code></td></tr>
+</table>
+
+<h2>12. Integration checklist</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+  <tr><td>☐ Internal Maven repo added; dependency resolves</td></tr>
+  <tr><td>☐ google-services + crashlytics plugins in the app module (Mode A) or options passed (Mode B)</td></tr>
+  <tr><td>☐ <code>VaultLog.init</code> in <code>Application.onCreate</code>, all processes</td></tr>
+  <tr><td>☐ Timber tree planted / direct calls migrated; legacy Crashlytics trees removed</td></tr>
+  <tr><td>☐ <code>LogUploader</code> implemented and upload verified against the backend</td></tr>
+  <tr><td>☐ Redactors configured for domain-specific PII</td></tr>
+  <tr><td>☐ Kill switch bound to Remote Config</td></tr>
+  <tr><td>☐ Test crash performed; session ID visible in dashboard; full log retrieved</td></tr>
+  <tr><td>☐ Play Data safety form updated</td></tr>
+</table>

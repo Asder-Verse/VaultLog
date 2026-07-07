@@ -1,0 +1,93 @@
+<h1>VaultLog — Technical Design</h1>
+<p><b>Owner:</b> Hades &nbsp;·&nbsp; <b>Status:</b> Draft v0.1 &nbsp;·&nbsp; <b>Date:</b> 7 Jul 2026 &nbsp;·&nbsp; <b>Companion docs:</b> Product Spec, Integration Guide</p>
+
+<h2>1. Constraints this design is built around</h2>
+<p>Three Firebase facts drive everything below. First, Crashlytics keeps at most 64 KB of logs per session and deletes the oldest entries beyond that. Second, logs and custom keys only ever become visible when attached to a crash or recorded non-fatal — a session that never reports uploads nothing, and only the 8 most recent non-fatals per session are stored. Third, Crashlytics binds exclusively to the <i>default</i> <code>FirebaseApp</code>; it cannot run against a secondary Firebase project instance. Therefore Crashlytics is treated as a <b>crash index with a small context window</b>, never as the log store. The device is the source of truth; Firebase carries the pointer.</p>
+
+<h2>2. Design principles</h2>
+<p>Never block or crash the caller — the logging API is fire-and-forget and every failure is contained inside the library. Persist first, forward second — a log line is durable locally before anyone decides whether Firebase sees it. Spend the 64 KB budget deliberately — stay under it so Crashlytics never evicts what we send. Degrade gracefully — no Crashlytics, no uploader, no Keystore: each absence downgrades a sink, never the pipeline.</p>
+
+<h2>3. Architecture</h2>
+<pre style="font-family:'Courier New',monospace;font-size:10pt">
+ App code / Timber tree
+        |
+        v  trySend (lock-free, &lt;50 µs, never blocks)
+ +-----------------------------+
+ |  LogPipeline (Channel)      |  single consumer coroutine, batches entries
+ +-----------------------------+
+        |            redaction (PII scrubbers run once, before any sink)
+        v
+ +------+----------+-------------------+
+ |      |          |                   |
+ v      v          v                   v
+ FileSink      CrashlyticsSink     LogcatSink (debug builds)
+ (always)      (budget manager)
+ |                  |
+ v                  v
+ SessionStore   FirebaseCrashlytics.log() + setCustomKey(vaultlog_session_id)
+ (encrypted chunked files, per session+process)
+ |
+ +--&gt; UploadScheduler (WorkManager) --&gt; LogUploader (host-provided)  --&gt; backend / GCS
+      triggers: prior crash detected, explicit call, remote pull flag
+</pre>
+<table border="1" cellspacing="0" cellpadding="6">
+  <tr><th>Component</th><th>Responsibility</th></tr>
+  <tr><td><code>VaultLog</code></td><td>Public facade: init, log calls, <code>issue()</code>, user/key passthrough, session ID access.</td></tr>
+  <tr><td><code>LogPipeline</code></td><td>Bounded channel (capacity 10 000, drop-oldest overflow with a counter that is itself logged); one consumer coroutine on a dedicated dispatcher; batching and flush policy.</td></tr>
+  <tr><td><code>SessionStore</code></td><td>Chunked append-only files under <code>files/vaultlog/&lt;sessionId&gt;-&lt;process&gt;/</code>; rotation, quota, retention, LRU eviction; seal-on-crash markers.</td></tr>
+  <tr><td><code>CrashlyticsSink</code></td><td>Level gate, compact encoding, duplicate suppression, byte accounting against a configurable budget (default 60 KB of the 64 KB).</td></tr>
+  <tr><td><code>CrashHandler</code> / <code>StartupReconciler</code></td><td>Crash-time flush; next-launch detection of crash/ANR/native exits and queueing of the affected session's log.</td></tr>
+  <tr><td><code>LogUploader</code> + <code>UploadWorker</code></td><td>Host-implemented delivery of sealed session files; WorkManager handles constraints, gzip, retry/backoff.</td></tr>
+</table>
+
+<h2>4. Data model and file format</h2>
+<p>A <code>LogEntry</code> is <code>(seq, epochMillis, level, tag, message, threadName, throwable?)</code>. On disk each entry is one JSON line; write-batches are encrypted as independent length-prefixed AEAD frames appended to a chunk file, and chunks are sealed at 256 KB, so a torn tail costs at most one frame. A session directory holds <code>meta.json</code> (session ID, process, app version, device info, start time, exit status) plus <code>chunk_000.vlog…</code>. Defaults: 20 MB global quota, 7-day retention, oldest-session eviction first. JSONL was chosen over a binary frame format deliberately: logs gzip to roughly a tenth of their size for upload, and greppability after decryption is worth more to a debugging engineer than the marginal disk savings of binary framing.</p>
+
+<h2>5. Write path and the zero-loss guarantee</h2>
+<p>The caller thread only formats nothing: the raw parts are posted to the channel with <code>trySend</code>. The consumer coroutine drains in batches and appends to the current chunk through a buffered, encrypted stream. Flushes to disk happen on whichever comes first: 50 entries, 2 seconds, an ERROR-level entry (flushed immediately), <code>onStop</code> of the last activity, system low-memory/trim callbacks, or a crash. "Zero loss" is therefore precise, not marketing: nothing is ever <i>silently dropped by policy</i>; the only loss window is a hard process kill (OOM-killer, force-stop, battery pull) between two flushes, bounded by the 2-second/50-entry batch window, and crashes we can intercept have effectively zero loss because the handler drains synchronously. This honesty matters — a design that claims literal zero loss under SIGKILL would need synchronous fsync per line, which is an ANR generator.</p>
+
+<h2>6. CrashlyticsSink — spending 64 KB well</h2>
+<p>The sink's job is to make sure the buffer Crashlytics keeps is 100% signal. It applies, in order: a level gate (default INFO and above are forwarded; DEBUG/VERBOSE stay local-only); compact encoding — delta timestamps from session start, single-char level, short tag, e.g. <code>+83.412 W/Pay mandate retry 2</code>; consecutive-duplicate suppression (repeated identical lines become one line plus <code>×N</code>); and byte accounting against a 60 KB soft budget. At 80% spend the effective gate rises to WARN, at 95% to ERROR-only, so late-session errors always fit and nothing we sent gets evicted by rotation. Non-fatals go through <code>issue(fingerprint, throwable)</code>: the first occurrence of a fingerprint (exception type + topmost app frame by default) is recorded to Crashlytics, repeats within the session become log lines with a count — the 8-slot store is spent on 8 <i>distinct</i> problems instead of 8 copies of one retry loop. Every report also carries <code>setCustomKey("vaultlog_session_id", id)</code>, which is the retrieval key for everything below.</p>
+
+<h2>7. Crash, ANR and abnormal-exit capture</h2>
+<p>At init (after Firebase), VaultLog installs an <code>UncaughtExceptionHandler</code> that wraps the existing one — which is Crashlytics' — so the chain is VaultLog → Crashlytics → system. On an uncaught exception the handler drains the channel and fsyncs the store under a 2-second watchdog (a crash handler must never hang), writes a crash marker into <code>meta.json</code>, then delegates. ANRs and native crashes cannot be intercepted in-process, so the <code>StartupReconciler</code> handles them at next launch: it checks <code>FirebaseCrashlytics.didCrashOnPreviousExecution()</code> and, on API 30+, <code>ActivityManager.getHistoricalProcessExitReasons()</code> for <code>REASON_ANR</code> / <code>REASON_CRASH_NATIVE</code> / <code>REASON_EXIT_SELF</code> anomalies, stamps the exit reason into the affected session's metadata, seals it, and enqueues upload. This is also the mechanism that ties an ANR row in the dashboard to a full local log.</p>
+
+<h2>8. Session correlation and retrieval</h2>
+<p>A session ID (UUIDv7, time-ordered) is minted per process per cold start. It appears in three places: as the Crashlytics custom key on every report, as the store directory name, and as the object key of the uploaded file. The debugging path is: Crashlytics report → Keys tab → <code>vaultlog_session_id</code> → look up that key in the log backend/bucket → full chronological log, DEBUG lines included. For sessions that never crashed, uploads happen on explicit host request (<code>VaultLog.uploadSession()</code>, e.g. behind a "report a problem" button), or via targeted remote pull: the host flips a flag for a specific user (Remote Config condition or FCM data message), and the reconciler uploads recent sessions on next start. FCM gives immediacy, Remote Config gives simplicity; both are host-side choices — the library only exposes <code>uploadPendingSessions()</code>.</p>
+
+<h2>9. Where full logs live — options and recommendation</h2>
+<table border="1" cellspacing="0" cellpadding="6">
+  <tr><th>Option</th><th>Pros</th><th>Cons</th><th>Verdict</th></tr>
+  <tr><td><b>Own backend endpoint</b> (host implements <code>LogUploader</code> against existing API + auth)</td><td>Data stays in our infra; reuses existing auth, audit, retention tooling; no new vendor/DPA; fits fintech compliance review.</td><td>One endpoint + storage bucket to build (thin: presigned-URL issuer is enough).</td><td><b>Recommended.</b></td></tr>
+  <tr><td>Cloud Storage for Firebase / GCS in the same project</td><td>No backend code; same Firebase project; security rules per user.</td><td>Client-side auth for uploads (App Check/rules) is weaker than our API auth; data governance review for a new store; egress/retention managed separately.</td><td>Good fallback if no backend capacity.</td></tr>
+  <tr><td>Device-only, pull on demand</td><td>Nothing leaves the device by default — strongest privacy posture; zero server cost.</td><td>Log exists only while the user keeps the app installed and the flag path works; useless if the user churns after the bug.</td><td>Ship as the default <i>mode</i> until an uploader is wired; not sufficient alone.</td></tr>
+  <tr><td>Third-party (Sentry/Datadog logs)</td><td>Turnkey UI and search.</td><td>New vendor + DPA + cost per GB; fintech vendor approval cycle; splits the debugging story across two dashboards.</td><td>Not for v1.</td></tr>
+</table>
+<p>The library is sink-agnostic: <code>LogUploader</code> is a two-method interface, so the recommendation is a default, not a lock-in.</p>
+
+<h2>10. Security and compliance</h2>
+<p>At rest, each write-batch is encrypted with AES-256-GCM as an independent length-prefixed frame, using a non-exportable Android Keystore key — the key material never leaves the TEE/StrongBox, and the library adds zero crypto dependencies. androidx <code>security-crypto</code> (EncryptedFile) is deprecated since April 2025, and Tink was rejected because its transitive protobuf-javalite conflicts with fintech hosts that pin protobuf versions. Framed AEAD (over any streaming scheme) is deliberate: streams only become durable on <code>close()</code>, which conflicts with the crash-time flush guarantee, whereas already-fsynced frames survive any death; each frame carries a plaintext/encrypted flag so a rare Keystore hiccup degrades one batch instead of dropping it. Redaction runs once in the pipeline before any sink: built-ins for email, phone, and card PANs (regex candidates confirmed by Luhn before masking to <code>4111••••••••1111</code>-style), plus host-registered redactors for domain identifiers. Decrypt failure (key loss after backup restore or OS fault) wipes the store and records a health event — logs are diagnostics, not data of record. Retention and quota are enforced on every rotation. Uploads are gzip over the host's authenticated channel only. Play Data safety: this is "app diagnostics" data collection; the Integration Guide ships the disclosure wording and the kill switch (<code>VaultLog.setEnabled(false)</code>) the host can bind to consent or Remote Config.</p>
+
+<h2>11. Connecting to the host's Firebase project</h2>
+<p>Because Crashlytics only works with the default <code>FirebaseApp</code>, "connect to the host's project" means attaching to that default instance, never creating a secondary one. The library supports three modes. Mode A (typical): host has <code>google-services.json</code> and the Google Services + Crashlytics Gradle plugins; the default app auto-initializes and VaultLog just uses it. Mode B: host doesn't use the plugin, so it passes <code>FirebaseOptions</code> and VaultLog initializes the <i>default</i> app manually if absent. Mode C: no Firebase at all — CrashlyticsSink disabled, everything else works (local store + uploads). Two hard rules follow: the library never bundles <code>google-services.json</code>, and both Gradle plugins must be applied in the <b>host app module</b> (the Crashlytics plugin's mapping-file upload only functions there — a library cannot do it on the host's behalf).</p>
+
+<h2>12. Dependency and distribution strategy</h2>
+<p>The AAR declares <code>firebase-crashlytics</code> as <code>implementation</code> pinned to a minimum version; the host's BoM wins version resolution upward, and no Crashlytics types leak into VaultLog's public API, so host upgrades can't break compilation. Coroutines and WorkManager are <code>implementation</code>; Timber is <code>compileOnly</code> (the tree adapter is only usable if the host already ships Timber). Published to the internal Maven repository via <code>maven-publish</code> with sources jar, semantic versioning, consumer R8 rules in the AAR, and Kotlin binary-compatibility-validator gating API changes in CI. Multi-process apps are first-class: init detects the process name (<code>Application.getProcessName()</code>, <code>/proc/self/cmdline</code> fallback), each process gets its own session file set, and no cross-process locking is ever needed.</p>
+
+<h2>13. Performance targets</h2>
+<p>Enqueue ≤ 50 µs and zero allocations beyond the entry object on the caller thread (message lambdas are evaluated on the consumer). Batched writes keep disk I/O to a few flushes per minute in steady state. Encryption overhead is amortized by encrypting per write-batch (one AEAD operation per flush, not per line). Verified with Jetpack Microbenchmark for the enqueue path, Macrobenchmark for cold-start impact (&lt; 5 ms target on init, everything heavier deferred to first log), and a soak test writing 1M lines to confirm rotation, quota, and eviction under pressure.</p>
+
+<h2>14. Alternatives considered and rejected</h2>
+<p>Sending everything as non-fatals — dies on the 8-per-session store and pollutes issue triage. Chunking logs through custom keys — 64 × 1 KB is smaller than the log buffer itself. Raising Crashlytics forwarding to VERBOSE — guarantees rotation eviction in exactly the sessions that matter; the fix is spending the budget, not exceeding it. Firestore/RTDB as the log sink — per-write pricing and offline-sync semantics are wrong for append-only telemetry. Replacing Crashlytics wholesale (Sentry et al.) — larger migration, vendor cost, and the team's alerting/triage already lives in the Firebase console; VaultLog deliberately augments rather than replaces.</p>
+
+<h2>15. Open questions</h2>
+<p>Whether v1.1 adds a debug-drawer log viewer for internal builds; whether the store core should be extracted to KMP for a future iOS twin; whether uploads should support resumable chunking for very large sessions (v1 gzips whole files, typically &lt; 2 MB compressed).</p>
+
+<h2>16. References</h2>
+<p>
+Firebase — Customize crash reports (limits: 64 KB logs, 64 keys, 8 non-fatals): <a href="https://firebase.google.com/docs/crashlytics/customize-crash-reports">firebase.google.com/docs/crashlytics/customize-crash-reports</a><br>
+FirebaseCrashlytics API reference: <a href="https://developers.google.com/android/reference/com/google/firebase/crashlytics/FirebaseCrashlytics">developers.google.com/android/reference/…/FirebaseCrashlytics</a><br>
+Crashlytics is default-FirebaseApp-only (feature request for secondary apps): <a href="https://github.com/firebase/flutterfire/issues/9109">github.com/firebase/flutterfire/issues/9109</a><br>
+androidx security-crypto deprecation: <a href="https://developer.android.com/jetpack/androidx/releases/security">developer.android.com/jetpack/androidx/releases/security</a>, migration context: <a href="https://www.spght.dev/articles/28-05-2024/jetsec-deprecation">spght.dev — JetSec deprecation</a><br>
+ApplicationExitInfo: <a href="https://developer.android.com/reference/android/app/ApplicationExitInfo">developer.android.com/reference/android/app/ApplicationExitInfo</a>
+</p>
