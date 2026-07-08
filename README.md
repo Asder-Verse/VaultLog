@@ -463,14 +463,11 @@ vaultlog/
 
 # 📚 Documentation
 
-- 📄 **Product Specification**
-  - https://docs.google.com/document/d/1iaw6iNwK-XlZz3XhCGrKx9T347MpOJ8emYyfXAE_NpM/edit?usp=drive_link
+- 📄 [**Product Specification**](https://docs.google.com/document/d/1iaw6iNwK-XlZz3XhCGrKx9T347MpOJ8emYyfXAE_NpM/edit?usp=drive_link)
 
-- 🏗️ **Technical Design**
-  - https://docs.google.com/document/d/1eI4Wq3N44DtMmLHf5lmUnjaOXtTJ2JMzqnjmCMrMXA8/edit?usp=drive_link
+- 🏗️ [**Technical Design**](https://docs.google.com/document/d/1eI4Wq3N44DtMmLHf5lmUnjaOXtTJ2JMzqnjmCMrMXA8/edit?usp=drive_link)
 
-- 🚀 **Integration Guide**
-  - https://docs.google.com/document/d/11-RXHFy-s1jyEzS19Hwf4-dFj2AEGBvF2-3vzGDZGiY/edit?usp=drive_link
+- 🚀 [**Integration Guide**](https://docs.google.com/document/d/11-RXHFy-s1jyEzS19Hwf4-dFj2AEGBvF2-3vzGDZGiY/edit?usp=drive_link)
 
 ---
 
