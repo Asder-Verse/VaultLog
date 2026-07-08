@@ -41,4 +41,23 @@ public class VaultLogUnitTest {
             Redactors.EMAIL.redact("contact john.doe@bank.com now"),
         )
     }
+
+    @Test
+    public fun `phone redactor masks keeping last two digits`() {
+        val redacted = Redactors.PHONE.redact("call 9876543210 now")
+        assertTrue(redacted.contains("•••10"))
+        assertFalse(redacted.contains("9876543210"))
+    }
+
+    @Test
+    public fun `phone redactor leaves short numbers untouched`() {
+        // Too few digits to be a phone number — must survive intact.
+        assertEquals("order 12345 placed", Redactors.PHONE.redact("order 12345 placed"))
+    }
+
+    @Test
+    public fun `session ids are unique across many mints`() {
+        val ids = (0 until 1_000).map { SessionIds.new() }.toSet()
+        assertEquals(1_000, ids.size)
+    }
 }
