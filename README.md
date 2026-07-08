@@ -1,4 +1,4 @@
-# VaultLog
+# 🛡️ VaultLog
 
 > **Loss-proof logging companion for Firebase Crashlytics.**
 
@@ -6,7 +6,39 @@ Every log line survives on the device, encrypted. Crashlytics gets a budget-mana
 
 ---
 
-# Why?
+## 📖 Table of Contents
+
+- ❓ Why
+- 🏗️ Architecture
+- ⚙️ How It Works
+- 🚀 Quick Start
+- 🔥 Firebase Integration
+- 🔍 Retrieving Logs
+- ⚙️ Configuration
+- 🧠 Design Details
+- 📦 Module Structure
+- 📋 Requirements
+- 📚 Documentation
+- 📄 License
+
+---
+
+## ✨ Features
+
+- 🔒 Encrypted on-device log storage — AES-256-GCM with a non-exportable Android Keystore key
+- 🚫 Zero-loss logging by policy — crash-time flushing, bounded loss only on hard process kills
+- 📊 Crashlytics-aware budget management — never overflows the 64 KB per-session buffer
+- 🔁 Smart non-fatal deduplication — fingerprint-based, 8 slots spent on 8 distinct problems
+- 📝 Full session log retrieval via the vaultlog_session_id key on every crash report
+- 🌲 Optional Timber tree adapter — existing Timber.* call sites work unchanged
+- ⚡ Asynchronous, non-blocking logging pipeline (<50 µs on the caller thread)
+- 🧹 Built-in PII redactors — email, card PAN (Luhn-verified), phone; enabled per app at init
+- 📦 WorkManager-based upload — automatic for crash/ANR sessions, on-demand otherwise, via a pluggable LogUploader
+- 🛠️ Local-only mode — fully functional without Firebase
+
+---
+
+# ❓ Why?
 
 Firebase Crashlytics is an excellent crash reporter, but it is **not** a logging system.
 
@@ -26,7 +58,7 @@ Crashlytics stores only the pointer.
 
 ---
 
-# Architecture
+# 🏗️ Architecture
 
 ```text
  App code (Logger / Timber / VaultLog API)
@@ -66,12 +98,12 @@ On-call Engineer
 
 ---
 
-# How It Works
+# ⚙️ How It Works
 
 <img width="8192" height="1729" alt="VaultLog Library Async-2026-07-08-055223" src="https://github.com/user-attachments/assets/5df8279e-e2d6-4f61-922a-7268c8422677" />
 
 
-## 1. Persist First
+## 💾 1. Persist First
 
 Every accepted log is written into an encrypted on-device session store.
 
@@ -82,7 +114,7 @@ Every accepted log is written into an encrypted on-device session store.
 
 ---
 
-## 2. Forward Deliberately
+## 📤 2. Forward Deliberately
 
 Only important logs are forwarded to Crashlytics.
 
@@ -98,7 +130,7 @@ Duplicate log suppression further reduces wasted space.
 
 ---
 
-## 3. Correlate
+## 🔗 3. Correlate
 
 Each Crashlytics report contains
 
@@ -114,7 +146,7 @@ The same identifier is used for
 
 ---
 
-## 4. Retrieve
+## 📥 4. Retrieve
 
 ### Crash Sessions
 
@@ -146,9 +178,9 @@ Useful for:
 
 ---
 
-# Quick Start
+# 🚀 Quick Start
 
-## Initialization
+## ⚡ Initialization
 
 ```kotlin
 class App : Application() {
@@ -181,7 +213,7 @@ class App : Application() {
 
 ---
 
-## Logging
+## 📝 Logging
 
 ```kotlin
 VaultLog.d(
@@ -203,7 +235,7 @@ VaultLog.issue(
 
 ---
 
-## Timber Support
+## 🌲 Timber Support
 
 ```kotlin
 Timber.plant(VaultLogTree())
@@ -213,7 +245,7 @@ Existing Timber logging continues to work automatically.
 
 ---
 
-# Firebase Integration
+# 🔥 Firebase Integration
 
 VaultLog requires the host application's Firebase setup.
 
@@ -230,7 +262,7 @@ It also supports
 
 ---
 
-# Retrieving Logs
+# 🔍 Retrieving Logs
 
 From Crashlytics:
 
@@ -259,9 +291,9 @@ Even if they never reached Firebase.
 
 ---
 
-# Configuration
+# ⚙️ Configuration
 
-## Initialization Options
+## 🧩 Initialization Options
 
 | Option | Default | Description |
 |---------|----------|-------------|
@@ -274,7 +306,7 @@ Even if they never reached Firebase.
 
 ---
 
-## Runtime Controls
+## 🎛️ Runtime Controls
 
 ```kotlin
 VaultLog.setEnabled(true)
@@ -286,9 +318,9 @@ Storage configuration is intentionally immutable after initialization.
 
 ---
 
-# Design Details
+# 🧠 Design Details
 
-## Zero-Loss Logging
+## 💽 Zero-Loss Logging
 
 Logs are never intentionally discarded.
 
@@ -306,7 +338,7 @@ Only one loss window exists:
 
 ---
 
-## Crash Handling
+## 💥 Crash Handling
 
 Crash chain:
 
@@ -322,7 +354,7 @@ Before delegating to Crashlytics, VaultLog synchronously flushes pending logs wi
 
 ---
 
-## ANRs & Native Crashes
+## 🚨 ANRs & Native Crashes
 
 These cannot be intercepted in-process.
 
@@ -335,7 +367,7 @@ The session is then sealed and queued for upload.
 
 ---
 
-## Encryption
+## 🔐 Encryption
 
 Every write batch is stored as an independent
 
@@ -355,7 +387,7 @@ If Keystore unexpectedly fails, a batch can be explicitly marked as plaintext in
 
 ---
 
-## Smart Non-Fatal Deduplication
+## 🧹 Smart Non-Fatal Deduplication
 
 Instead of consuming Crashlytics' eight non-fatal slots with retries:
 
@@ -377,7 +409,7 @@ Result:
 
 ---
 
-## Safe by Default
+## 🛡️ Safe by Default
 
 VaultLog never breaks the host application.
 
@@ -391,7 +423,7 @@ Features:
 
 ---
 
-# Module Structure
+# 📦 Module Structure
 
 ```text
 vaultlog/
@@ -419,7 +451,7 @@ vaultlog/
 
 ---
 
-# Requirements
+# 📋 Requirements
 
 - Android **minSdk 23**
 - AGP **8+**
@@ -429,19 +461,20 @@ vaultlog/
 
 ---
 
-# Documentation
+# 📚 Documentation
 
-Additional documentation is available under `docs/`.
+- 📄 **Product Specification**
+  - https://docs.google.com/document/d/1iaw6iNwK-XlZz3XhCGrKx9T347MpOJ8emYyfXAE_NpM/edit?usp=drive_link
 
-| Document | Description |
-|----------|-------------|
-| `01-product-spec.html` | Product specification |
-| `02-technical-design.html` | Technical design |
-| `03-integration-guide.html` | Integration guide |
+- 🏗️ **Technical Design**
+  - https://docs.google.com/document/d/1eI4Wq3N44DtMmLHf5lmUnjaOXtTJ2JMzqnjmCMrMXA8/edit?usp=drive_link
+
+- 🚀 **Integration Guide**
+  - https://docs.google.com/document/d/11-RXHFy-s1jyEzS19Hwf4-dFj2AEGBvF2-3vzGDZGiY/edit?usp=drive_link
 
 ---
 
-# License
+# 📄 License
 
 VaultLog is licensed under the **Apache License 2.0**.
 
