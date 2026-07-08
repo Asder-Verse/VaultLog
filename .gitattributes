@@ -1,0 +1,14 @@
+# Documentation
+docs/** linguist-documentation
+*.md linguist-documentation
+*.html linguist-documentation
+
+# Generated files
+build/** linguist-generated
+**/build/** linguist-generated
+
+# Gradle wrapper
+gradle/wrapper/** linguist-vendored
+
+# Ignore IDE files
+.idea/** linguist-generated
