@@ -102,6 +102,13 @@ public object VaultLog {
 
             registerFlushHooks(app, pipeline)
 
+            // Routine backend shipping of all sessions, if the host opted in.
+            if (builder.uploader != null) {
+                builder.upload.periodicSweepHours?.let { hours ->
+                    UploadScheduler.schedulePeriodicSweep(app, hours, builder.upload)
+                }
+            }
+
             thread(name = "vaultlog-reconcile", isDaemon = true) {
                 runCatching {
                     StartupReconciler(

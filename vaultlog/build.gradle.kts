@@ -33,6 +33,10 @@ dependencies {
     implementation(libs.firebase.crashlytics)
     // Tree adapter only usable when the host ships Timber.
     compileOnly(libs.timber)
+    // FirebaseStorageUploader only usable when the host ships firebase-storage
+    // (LogDestination.FirebaseStorage); fails cleanly to local-only otherwise.
+    compileOnly(platform(libs.firebase.bom))
+    compileOnly(libs.firebase.storage)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

@@ -14,8 +14,10 @@ Every log line survives on the device, encrypted. Crashlytics gets a budget-mana
 - 🚀 Quick Start
 - 🔥 Firebase Integration
 - 🔍 Retrieving Logs
+- 🌐 Backend API
 - ⚙️ Configuration
 - 🧠 Design Details
+- 🧭 Log Priority Under Failure
 - 📦 Module Structure
 - 📋 Requirements
 - 📚 Documentation
@@ -291,6 +293,42 @@ Even if they never reached Firebase.
 
 ---
 
+# 🌐 Backend API
+
+The server contract for the host-server destination lives **in this repo**:
+
+```text
+api/vaultlog-diagnostics-openapi.yaml
+```
+
+It is kept here — not in a backend repo — because the SDK owns the wire format: the spec and `HttpLogUploader` version together, in the same PRs.
+
+Backend teams should **consume it by pinned tag/URL** (codegen, Postman, contract tests), never maintain their own copy.
+
+The SDK calls exactly **one** endpoint:
+
+```text
+PUT /v1/diagnostics/sessions/{sessionId}
+```
+
+- Body: gzip JSON Lines
+- Metadata: `X-VaultLog-*` headers
+- Semantics: idempotent upsert (latest write wins)
+
+Response contract (do not get this wrong):
+
+| Server returns | SDK behavior |
+|----------------|--------------|
+| 2xx | Stored — never resent |
+| 408 / 429 / 5xx | Retry with backoff |
+| Any other 4xx | **Permanent drop** |
+
+Fetch and search endpoints in the spec are for internal tooling only.
+
+Full narrative spec — flows, storage and index guidance, security checklist, acceptance tests — is in the Diagnostics API doc (see Documentation).
+
+---
+
 # ⚙️ Configuration
 
 ## 🧩 Initialization Options
@@ -423,6 +461,26 @@ Features:
 
 ---
 
+# 🧭 Log Priority Under Failure
+
+What survives when queues fill, budgets run out, or storage overflows — green is kept or protected, red is dropped or evicted:
+
+![vaultlog_log_priority_on_failure.png](../../../Downloads/vaultlog_log_priority_on_failure.png)
+
+Priority order, spelled out:
+
+1. **Crash / ERROR wins everywhere** — ERROR flushes to disk immediately, always passes the Crashlytics gate, and a crash flushes everything before the report is handed over.
+
+2. **New beats old in bounded spaces** — queue overflow drops the *oldest queued* entry (counted); store quota and retention evict the *oldest sessions*, never the current one.
+
+3. **Old beats new in Crashlytics** — already-sent lines are never evicted; instead *new low-severity* lines are filtered as budget is spent. Filtered lines stay on disk.
+
+4. **First beats duplicates for non-fatals** — `issue()` gives the first fingerprint a Crashlytics slot; newer repeats become counted log lines.
+
+5. **Degrade before drop** — Keystore failure yields a flagged plaintext frame; the only true loss point is a disk I/O failure, which is logged, never silent.
+
+---
+
 # 📦 Module Structure
 
 ```text
@@ -467,7 +525,13 @@ vaultlog/
 
 - 🏗️ [**Technical Design**](https://docs.google.com/document/d/1eI4Wq3N44DtMmLHf5lmUnjaOXtTJ2JMzqnjmCMrMXA8/edit?usp=drive_link)
 
-- 🚀 [**Integration Guide**](https://docs.google.com/document/d/11-RXHFy-s1jyEzS19Hwf4-dFj2AEGBvF2-3vzGDZGiY/edit?usp=drive_link)
+- 🚀 [**Integration Guide (v0.2)**](https://docs.google.com/document/d/1hgeN2r7CHpt1os1o0_e1mf405o5S19I2ghVTB_VPNsA/edit?usp=drive_link)
+
+- 🌐 [**Diagnostics API Spec — Host Server**](https://docs.google.com/document/d/1wss6CVQvtGeFGbS2ZO2M0sEF4kY4-Fs5dfr0Dl1TftQ/edit?usp=drive_link)
+
+- ☁️ [**Firebase Cloud Storage Setup — FirebaseStorage destination**](https://docs.google.com/document/d/16gH4FK7HEKzGj-6cJvf14OOyQpuY7VjZpQ0kNXfuIK4/edit?usp=drive_link)
+
+- 🧾 [`api/vaultlog-diagnostics-openapi.yaml`](api/vaultlog-diagnostics-openapi.yaml) — machine-readable contract (lint in CI: `spectral lint api/*.yaml`)
 
 ---
 

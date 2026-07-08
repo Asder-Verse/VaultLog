@@ -42,6 +42,17 @@ public class VaultLogConfigBuilder internal constructor() {
         redactors += redactor
     }
 
+    /**
+     * Integration-time choice of where full session logs are shipped:
+     * `uploadTo(LogDestination.HostServer("https://api...", headers))` or
+     * `uploadTo(LogDestination.FirebaseStorage())`. Not calling this (and not
+     * setting [uploader]) keeps logs on-device only.
+     */
+    public fun uploadTo(destination: com.vaultlog.upload.LogDestination) {
+        this.uploader = destination.createUploader()
+    }
+
+    /** Escape hatch for bespoke transports (presigned URLs, custom clients). */
     public fun uploader(uploader: LogUploader) {
         this.uploader = uploader
     }
@@ -89,6 +100,14 @@ public class LocalStoreOptions internal constructor() {
 public class UploadOptions internal constructor() {
     public var requireUnmetered: Boolean = true
     public var requireBatteryNotLow: Boolean = true
+
+    /**
+     * When set (and an uploader is configured), a periodic WorkManager sweep
+     * uploads every sealed, not-yet-uploaded session — so ALL sessions reach
+     * the backend routinely, not only crashed ones. Minimum 1 hour.
+     * Null (default) = upload only on crash, ANR, or explicit calls.
+     */
+    public var periodicSweepHours: Long? = null
 }
 
 internal class FirebaseConnection(
