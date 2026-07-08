@@ -465,7 +465,8 @@ Features:
 
 What survives when queues fill, budgets run out, or storage overflows — green is kept or protected, red is dropped or evicted:
 
-![vaultlog_log_priority_on_failure.png](../../../Downloads/vaultlog_log_priority_on_failure.png)
+<img width="2976" height="3360" alt="vaultlog_log_priority_on_failure" src="https://github.com/user-attachments/assets/d50d4e7f-d7d9-44be-b095-3b04091997ea" />
+
 
 Priority order, spelled out:
 
