@@ -10,7 +10,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
 import kotlin.coroutines.resume
 
-/*
+/**
  * [LogUploader] backed by Cloud Storage for Firebase in the host's own project
  * (default FirebaseApp). Selected via `uploadTo(LogDestination.FirebaseStorage(...))`.
  *
