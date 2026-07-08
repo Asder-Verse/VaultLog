@@ -1,0 +1,6 @@
+# JitPack build config — https://jitpack.io
+# AGP 8.7 requires JDK 17; JitPack defaults to an older JDK without this.
+jdk:
+  - openjdk17
+install:
+  - ./gradlew :vaultlog:publishToMavenLocal -x test

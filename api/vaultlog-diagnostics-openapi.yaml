@@ -1,0 +1,192 @@
+openapi: 3.0.3
+info:
+  title: VaultLog Diagnostics API
+  version: 1.0.0
+  description: |
+    Host-server API that receives and serves full session logs uploaded by the
+    VaultLog Android SDK (LogDestination.HostServer / HttpLogUploader).
+
+    The SDK calls exactly ONE endpoint: PUT /sessions/{sessionId}. Everything
+    else here is for internal tooling (engineers, support consoles).
+
+    Key invariants the server MUST honor:
+    - PUT is an idempotent upsert keyed by sessionId (latest write wins).
+      WorkManager retries and re-uploads of a still-growing session depend on it.
+    - 2xx tells the SDK the session is delivered; it will never resend it.
+    - 408/429/5xx tell the SDK to retry with exponential backoff (max 5 attempts).
+    - Any other 4xx tells the SDK to PERMANENTLY drop the upload attempt —
+      never use 4xx for transient conditions.
+servers:
+  - url: https://api.example.com/v1/diagnostics
+security:
+  - bearerAuth: []
+
+paths:
+  /sessions/{sessionId}:
+    put:
+      operationId: ingestSessionLog
+      summary: Ingest a session log (called by the VaultLog SDK)
+      description: |
+        Body is gzip-compressed JSON Lines — one LogLine object per line,
+        ordered by seq. Typical size 10 KB - 2 MB compressed. Store the blob
+        keyed by sessionId (object storage or DB blob) and upsert an index row
+        from the X-VaultLog-* headers. Overwrite silently if the key exists.
+      security:
+        - bearerAuth: []   # the app's normal user/session token
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - in: header
+          name: X-VaultLog-Process
+          schema: { type: string, example: main }
+          description: Android process the session belongs to (main, pushservice, ...).
+        - in: header
+          name: X-VaultLog-App-Version
+          schema: { type: string, example: 7.6.0 }
+        - in: header
+          name: X-VaultLog-Started-At
+          schema: { type: string, example: '1783489334971' }
+          description: Session start, epoch milliseconds.
+        - in: header
+          name: X-VaultLog-Exit-Reason
+          schema: { type: string, enum: [crash, anr, native, unknown] }
+          description: Why the session ended, when known at upload time.
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+              description: gzip of JSON Lines (see LogLine schema).
+      responses:
+        '204':
+          description: Stored (or overwritten). SDK marks the session uploaded.
+        '401':
+          description: >-
+            Invalid/expired credentials. SDK treats this as PERMANENT for the
+            attempt — return it only for genuinely bad tokens (the SDK fetches
+            a fresh token per attempt).
+        '413':
+          description: Body exceeds the server cap (recommend 20 MB compressed). Permanent.
+        '429':
+          description: Rate limited. SDK retries with backoff.
+          headers:
+            Retry-After: { schema: { type: integer } }
+        '5XX':
+          description: Server error. SDK retries with backoff.
+
+    get:
+      operationId: getSessionLog
+      summary: Fetch a session log (internal tooling; NOT called by the SDK)
+      description: |
+        For engineers/support consoles. Auth should be internal (SSO / service
+        role), never the app user token. Access must be audit-logged.
+      security:
+        - internalAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - in: header
+          name: Accept-Encoding
+          schema: { type: string, example: gzip }
+      responses:
+        '200':
+          description: The session log.
+          content:
+            application/gzip:
+              schema: { type: string, format: binary }
+            application/x-ndjson:
+              schema: { type: string, description: Decompressed JSON Lines. }
+        '404': { description: Unknown session or aged out per retention. }
+
+  /sessions:
+    get:
+      operationId: searchSessions
+      summary: Search the session index (internal tooling)
+      description: |
+        Powers "sessions for user X in a time range" — the no-crash support
+        flow. Backed by the index rows written at ingest.
+      security:
+        - internalAuth: []
+      parameters:
+        - in: query
+          name: userId
+          schema: { type: string }
+          description: As reported by the app via VaultLog.setUser (if you index it).
+        - in: query
+          name: appVersion
+          schema: { type: string }
+        - in: query
+          name: exitReason
+          schema: { type: string, enum: [crash, anr, native, unknown] }
+        - in: query
+          name: from
+          schema: { type: integer, format: int64 }
+          description: startedAt lower bound, epoch ms.
+        - in: query
+          name: to
+          schema: { type: integer, format: int64 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 50, maximum: 500 }
+      responses:
+        '200':
+          description: Matching sessions, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: '#/components/schemas/SessionIndexEntry' }
+
+components:
+  parameters:
+    SessionId:
+      in: path
+      name: sessionId
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      description: >-
+        UUIDv7 minted by the SDK; time-ordered; identical to the
+        vaultlog_session_id custom key on the Crashlytics report. Validate
+        against the pattern — it is used as a storage key (path-traversal guard).
+      example: 0197a3b2-4c1d-7e5f-8a9b-0c1d2e3f4a5b
+
+  schemas:
+    LogLine:
+      type: object
+      description: One line of the decompressed JSON Lines payload.
+      required: [seq, ts, level, tag, thread, msg]
+      properties:
+        seq:    { type: integer, format: int64, description: Monotonic per session. }
+        ts:     { type: integer, format: int64, description: Epoch milliseconds. }
+        level:  { type: string, enum: [VERBOSE, DEBUG, INFO, WARN, ERROR] }
+        tag:    { type: string }
+        thread: { type: string }
+        msg:    { type: string, description: PII-redacted client-side before persistence. }
+        stack:  { type: string, description: Present when a throwable was attached. }
+
+    SessionIndexEntry:
+      type: object
+      properties:
+        sessionId:  { type: string }
+        userId:     { type: string, nullable: true }
+        process:    { type: string }
+        appVersion: { type: string }
+        startedAt:  { type: integer, format: int64 }
+        exitReason: { type: string, nullable: true }
+        receivedAt: { type: integer, format: int64 }
+        sizeBytes:  { type: integer, format: int64, description: Compressed size. }
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The app's normal authenticated session token (ingest only).
+    internalAuth:
+      type: http
+      scheme: bearer
+      description: Internal SSO / service credentials (retrieval and search).
