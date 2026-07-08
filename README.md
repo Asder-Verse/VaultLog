@@ -443,10 +443,9 @@ Additional documentation is available under `docs/`.
 
 # License
 
-Add your license here.
+VaultLog is licensed under the **Apache License 2.0**.
 
-Example:
+This is a permissive open-source license that allows both individuals and organizations to use VaultLog in open-source and commercial applications, including proprietary software, while preserving the required copyright and license notices. It also includes an explicit patent grant, making it a common choice for Android libraries.
 
-```
-MIT License
-```
+For the full license text, see the [`LICENSE`](LICENSE) file included in this repository.
+
