@@ -1,34 +1,452 @@
 # VaultLog
 
-Loss-proof logging companion for Firebase Crashlytics.
+> **Loss-proof logging companion for Firebase Crashlytics.**
 
-Crashlytics keeps only 64 KB of logs per session (oldest evicted), surfaces logs only when a crash/non-fatal is reported, and stores just the 8 most recent non-fatals. VaultLog works around all three: every log line is persisted to an encrypted on-device store, a budget-managed subset is forwarded to Crashlytics so nothing sent is ever evicted, and the full session log is retrievable via the `vaultlog_session_id` custom key stamped on every report.
+Every log line survives on the device, encrypted. Crashlytics gets a budget-managed subset that never overflows its buffer. The full session log is one lookup away from any crash report.
 
-## Layout
+---
 
-- `vaultlog/` — the Android library module (Kotlin, minSdk 23, published via `maven-publish`)
-- `docs/01-product-spec.html` — product specification
-- `docs/02-technical-design.html` — technical design (architecture, algorithms, trade-offs)
-- `docs/03-integration-guide.html` — host-app integration guide
+# Why?
 
-## Quick start
+Firebase Crashlytics is an excellent crash reporter, but it is **not** a logging system.
 
-```kotlin
-// Application.onCreate — every process
-VaultLog.init(this) {
-    crashlytics { minLevel = LogLevel.INFO }
-    localStore { maxTotalBytes = 20L * 1024 * 1024; retentionDays = 7 }
-    redact(Redactors.EMAIL, Redactors.CARD_PAN, Redactors.PHONE)
-    uploader(BackendLogUploader(api))
-}
+It has several limitations that make production debugging difficult:
 
-VaultLog.d("Payments", "UPI flow started")
-VaultLog.issue("mandate-failure", throwable)   // dedupe-aware non-fatal
-Timber.plant(VaultLogTree())                    // existing Timber calls just work
+| Limitation | Problem |
+|------------|---------|
+| **64 KB log buffer per session** | Oldest breadcrumbs are silently discarded in chatty sessions. |
+| **Logs uploaded only with crash/non-fatal reports** | Buggy sessions without uploads contribute zero diagnostic logs. |
+| **Only 8 non-fatal exceptions retained** | Retry loops can consume all available non-fatal slots. |
+
+VaultLog treats **Crashlytics as a crash index**, not the source of truth.
+
+The **device stores everything**.
+
+Crashlytics stores only the pointer.
+
+---
+
+# Architecture
+
+```text
+ App code (Logger / Timber / VaultLog API)
+      |
+      |  fire-and-forget (<50µs, never blocks)
+      v
+
++------------------------- VaultLog --------------------------+
+
+    Async Pipeline
+         |
+         +----------------------------+
+         |                            |
+         |                            |
+         v                            v
+Encrypted Session Store        Crashlytics Budget Manager
+(AES-256-GCM)                  (<64KB rolling budget)
+
+         |                            |
+         |                            |
+         |                     Crashlytics Dashboard
+         |                    (report + session id)
+         |
+         v
+Upload Worker
+(gzip + retry)
+         |
+         v
+Diagnostics Backend
+(full session logs)
+
+         ^
+         |
+On-call Engineer
+(fetch using session id)
 ```
 
-See the integration guide for Firebase connection modes, upload wiring, retrieval runbook, and the Play Data safety disclosure.
+---
 
-## Build
+# How It Works
 
-Generate a Gradle wrapper (`gradle wrapper --gradle-version 8.9`) or open in Android Studio; requires AGP 8.7 / Kotlin 2.0 / JDK 17 toolchain.
+<img width="8192" height="1729" alt="VaultLog Library Async-2026-07-08-055223" src="https://github.com/user-attachments/assets/5df8279e-e2d6-4f61-922a-7268c8422677" />
+
+
+## 1. Persist First
+
+Every accepted log is written into an encrypted on-device session store.
+
+- Single background writer
+- Chunked storage
+- Batched disk I/O
+- Source of truth
+
+---
+
+## 2. Forward Deliberately
+
+Only important logs are forwarded to Crashlytics.
+
+The budget manager keeps total log size safely below Crashlytics' buffer.
+
+| Budget Used | Minimum Level Sent |
+|-------------|--------------------|
+| 0–80% | INFO |
+| 80–95% | WARN |
+| 95–100% | ERROR |
+
+Duplicate log suppression further reduces wasted space.
+
+---
+
+## 3. Correlate
+
+Each Crashlytics report contains
+
+```text
+vaultlog_session_id
+```
+
+The same identifier is used for
+
+- Local encrypted session
+- Uploaded session archive
+- Backend lookup
+
+---
+
+## 4. Retrieve
+
+### Crash Sessions
+
+Automatically uploaded on next launch.
+
+- WorkManager
+- gzip compression
+- retry policy
+
+### Non-Crash Sessions
+
+Upload on demand:
+
+```kotlin
+VaultLog.uploadCurrentSession()
+```
+
+or
+
+```kotlin
+VaultLog.uploadPendingSessions()
+```
+
+Useful for:
+
+- "Report a problem"
+- Remote diagnostics
+- QA builds
+
+---
+
+# Quick Start
+
+## Initialization
+
+```kotlin
+class App : Application() {
+
+    override fun onCreate() {
+        super.onCreate()
+
+        VaultLog.init(this) {
+
+            crashlytics {
+                minLevel = LogLevel.INFO
+            }
+
+            localStore {
+                maxTotalBytes = 20L * 1024 * 1024
+                retentionDays = 7
+            }
+
+            redact(
+                Redactors.EMAIL,
+                Redactors.CARD_PAN,
+                Redactors.PHONE
+            )
+
+            uploader(MyBackendUploader(api))
+        }
+    }
+}
+```
+
+---
+
+## Logging
+
+```kotlin
+VaultLog.d(
+    "Payments",
+    "UPI flow started orderId=$orderId"
+)
+
+VaultLog.e(
+    "Payments",
+    "Mandate failed",
+    throwable
+)
+
+VaultLog.issue(
+    "mandate-failure",
+    throwable
+)
+```
+
+---
+
+## Timber Support
+
+```kotlin
+Timber.plant(VaultLogTree())
+```
+
+Existing Timber logging continues to work automatically.
+
+---
+
+# Firebase Integration
+
+VaultLog requires the host application's Firebase setup.
+
+- `google-services.json`
+- Crashlytics Gradle Plugin
+
+VaultLog automatically attaches to the default `FirebaseApp`.
+
+It also supports
+
+- manual Firebase configuration
+- white-label builds
+- local-only mode (without Firebase)
+
+---
+
+# Retrieving Logs
+
+From Crashlytics:
+
+```
+Crash Report
+    ↓
+Keys Tab
+    ↓
+Copy vaultlog_session_id
+    ↓
+GET /sessions/{id}
+    ↓
+gunzip
+    ↓
+Complete chronological JSONL logs
+```
+
+Including
+
+- DEBUG
+- INFO
+- WARN
+- ERROR
+
+Even if they never reached Firebase.
+
+---
+
+# Configuration
+
+## Initialization Options
+
+| Option | Default | Description |
+|---------|----------|-------------|
+| `crashlytics.minLevel` | INFO | DEBUG/VERBOSE remain local |
+| `localStore.maxTotalBytes` | 20 MB | Global storage cap |
+| `localStore.retentionDays` | 7 | Session retention |
+| `localStore.encrypted` | true | Android Keystore AES-256-GCM |
+| `logcatMirror` | true | Mirror logs to Logcat |
+| `enabled` | true | Global kill switch |
+
+---
+
+## Runtime Controls
+
+```kotlin
+VaultLog.setEnabled(true)
+
+VaultLog.setCrashlyticsMinLevel(LogLevel.WARN)
+```
+
+Storage configuration is intentionally immutable after initialization.
+
+---
+
+# Design Details
+
+## Zero-Loss Logging
+
+Logs are never intentionally discarded.
+
+Flush occurs when any of the following happens:
+
+- 50 log entries accumulated
+- 2 seconds elapsed
+- ERROR logged
+- Application lifecycle stop
+- Crash interception
+
+Only one loss window exists:
+
+> Hard process termination during an unflushed batch.
+
+---
+
+## Crash Handling
+
+Crash chain:
+
+```text
+VaultLog
+    ↓
+Crashlytics
+    ↓
+Android Runtime
+```
+
+Before delegating to Crashlytics, VaultLog synchronously flushes pending logs with a **2-second watchdog**.
+
+---
+
+## ANRs & Native Crashes
+
+These cannot be intercepted in-process.
+
+Instead, on the next startup VaultLog reconciles previous execution using:
+
+- `ApplicationExitInfo`
+- `Crashlytics.didCrashOnPreviousExecution()`
+
+The session is then sealed and queued for upload.
+
+---
+
+## Encryption
+
+Every write batch is stored as an independent
+
+```
+AES-256-GCM
+```
+
+frame protected by Android Keystore.
+
+Design goals:
+
+- No Google Tink dependency
+- No `security-crypto`
+- No protobuf conflicts
+
+If Keystore unexpectedly fails, a batch can be explicitly marked as plaintext instead of silently disappearing.
+
+---
+
+## Smart Non-Fatal Deduplication
+
+Instead of consuming Crashlytics' eight non-fatal slots with retries:
+
+```kotlin
+VaultLog.issue(
+    fingerprint,
+    throwable
+)
+```
+
+Behavior:
+
+- First occurrence → Real Crashlytics non-fatal
+- Repeated occurrences → Counted log entries
+
+Result:
+
+> Eight unique production issues instead of eight copies of the same one.
+
+---
+
+## Safe by Default
+
+VaultLog never breaks the host application.
+
+Features:
+
+- No-op before initialization
+- Sink failures isolated
+- Missing Firebase → local logging only
+- Multi-process safe
+- Consumer R8 rules included
+
+---
+
+# Module Structure
+
+```text
+vaultlog/
+└── src/main/kotlin/com/vaultlog/
+    ├── VaultLog.kt
+    ├── VaultLogConfig.kt
+    ├── core/
+    ├── redact/
+    ├── sink/
+    ├── store/
+    ├── timber/
+    └── upload/
+```
+
+| Module | Responsibility |
+|---------|----------------|
+| `VaultLog.kt` | Public facade |
+| `VaultLogConfig.kt` | DSL configuration |
+| `core` | Pipeline, crash handler, startup reconciler |
+| `store` | Encrypted session storage |
+| `sink` | Crashlytics budget manager & Logcat |
+| `redact` | PII redaction |
+| `upload` | Backend uploader & WorkManager |
+| `timber` | Timber adapter |
+
+---
+
+# Requirements
+
+- Android **minSdk 23**
+- AGP **8+**
+- Kotlin **1.9+ / 2.x**
+- Firebase BoM **33+**
+- WorkManager
+
+---
+
+# Documentation
+
+Additional documentation is available under `docs/`.
+
+| Document | Description |
+|----------|-------------|
+| `01-product-spec.html` | Product specification |
+| `02-technical-design.html` | Technical design |
+| `03-integration-guide.html` | Integration guide |
+
+---
+
+# License
+
+Add your license here.
+
+Example:
+
+```
+MIT License
+```
