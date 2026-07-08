@@ -2,6 +2,9 @@
 
 > **Loss-proof logging companion for Firebase Crashlytics.**
 
+[![JitPack](https://jitpack.io/v/SourabhSuman007/VaultLog.svg)](https://jitpack.io/#SourabhSuman007/VaultLog)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 Every log line survives on the device, encrypted. Crashlytics gets a budget-managed subset that never overflows its buffer. The full session log is one lookup away from any crash report.
 
 ---
@@ -11,7 +14,7 @@ Every log line survives on the device, encrypted. Crashlytics gets a budget-mana
 - ❓ Why
 - 🏗️ Architecture
 - ⚙️ How It Works
-- 🚀 Quick Start
+- 🚀 Quick Start (📥 Installation)
 - 🔥 Firebase Integration
 - 🔍 Retrieving Logs
 - 🌐 Backend API
@@ -40,7 +43,7 @@ Every log line survives on the device, encrypted. Crashlytics gets a budget-mana
 
 ---
 
-# ❓ Why?
+## ❓ Why?
 
 Firebase Crashlytics is an excellent crash reporter, but it is **not** a logging system.
 
@@ -60,7 +63,7 @@ Crashlytics stores only the pointer.
 
 ---
 
-# 🏗️ Architecture
+## 🏗️ Architecture
 
 ```text
  App code (Logger / Timber / VaultLog API)
@@ -100,12 +103,12 @@ On-call Engineer
 
 ---
 
-# ⚙️ How It Works
+## ⚙️ How It Works
 
 <img width="8192" height="1729" alt="VaultLog Library Async-2026-07-08-055223" src="https://github.com/user-attachments/assets/5df8279e-e2d6-4f61-922a-7268c8422677" />
 
 
-## 💾 1. Persist First
+### 💾 1. Persist First
 
 Every accepted log is written into an encrypted on-device session store.
 
@@ -116,7 +119,7 @@ Every accepted log is written into an encrypted on-device session store.
 
 ---
 
-## 📤 2. Forward Deliberately
+### 📤 2. Forward Deliberately
 
 Only important logs are forwarded to Crashlytics.
 
@@ -132,7 +135,7 @@ Duplicate log suppression further reduces wasted space.
 
 ---
 
-## 🔗 3. Correlate
+### 🔗 3. Correlate
 
 Each Crashlytics report contains
 
@@ -180,7 +183,55 @@ Useful for:
 
 ---
 
-# 🚀 Quick Start
+## 🚀 Quick Start
+
+### 📥 Installation
+
+VaultLog is published via [JitPack](https://jitpack.io/#SourabhSuman007/VaultLog).
+
+**1. Add the JitPack repository** (`settings.gradle.kts`):
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://jitpack.io") }
+    }
+}
+```
+
+**2. Add the dependency** (`app/build.gradle.kts`) — use the latest tag from [Releases](https://github.com/SourabhSuman007/VaultLog/releases):
+
+```kotlin
+dependencies {
+    implementation("com.github.SourabhSuman007:VaultLog:v0.1.0")
+}
+```
+
+<details>
+<summary>Groovy DSL</summary>
+
+```groovy
+// settings.gradle
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url 'https://jitpack.io' }
+    }
+}
+
+// app/build.gradle
+dependencies {
+    implementation 'com.github.SourabhSuman007:VaultLog:v0.1.0'
+}
+```
+</details>
+
+> The `FirebaseStorage` log destination is optional — only add `implementation("com.google.firebase:firebase-storage")` if you select it. `firebase-crashlytics` and its Gradle plugin are expected in the host app (see [Firebase Integration](#-firebase-integration)).
+
+---
 
 ## ⚡ Initialization
 
@@ -247,7 +298,7 @@ Existing Timber logging continues to work automatically.
 
 ---
 
-# 🔥 Firebase Integration
+## 🔥 Firebase Integration
 
 VaultLog requires the host application's Firebase setup.
 
@@ -264,7 +315,7 @@ It also supports
 
 ---
 
-# 🔍 Retrieving Logs
+## 🔍 Retrieving Logs
 
 From Crashlytics:
 
@@ -293,7 +344,7 @@ Even if they never reached Firebase.
 
 ---
 
-# 🌐 Backend API
+## 🌐 Backend API
 
 The server contract for the host-server destination lives **in this repo**:
 
@@ -329,9 +380,9 @@ Full narrative spec — flows, storage and index guidance, security checklist, a
 
 ---
 
-# ⚙️ Configuration
+## ⚙️ Configuration
 
-## 🧩 Initialization Options
+### 🧩 Initialization Options
 
 | Option | Default | Description |
 |---------|----------|-------------|
@@ -356,9 +407,9 @@ Storage configuration is intentionally immutable after initialization.
 
 ---
 
-# 🧠 Design Details
+## 🧠 Design Details
 
-## 💽 Zero-Loss Logging
+### 💽 Zero-Loss Logging
 
 Logs are never intentionally discarded.
 
@@ -461,7 +512,7 @@ Features:
 
 ---
 
-# 🧭 Log Priority Under Failure
+## 🧭 Log Priority Under Failure
 
 What survives when queues fill, budgets run out, or storage overflows — green is kept or protected, red is dropped or evicted:
 
@@ -482,7 +533,7 @@ Priority order, spelled out:
 
 ---
 
-# 📦 Module Structure
+## 📦 Module Structure
 
 ```text
 vaultlog/
@@ -510,7 +561,7 @@ vaultlog/
 
 ---
 
-# 📋 Requirements
+## 📋 Requirements
 
 - Android **minSdk 23**
 - AGP **8+**
@@ -520,7 +571,7 @@ vaultlog/
 
 ---
 
-# 📚 Documentation
+## 📚 Documentation
 
 - 📄 [**Product Specification**](https://docs.google.com/document/d/1iaw6iNwK-XlZz3XhCGrKx9T347MpOJ8emYyfXAE_NpM/edit?usp=drive_link)
 
@@ -536,7 +587,7 @@ vaultlog/
 
 ---
 
-# 📄 License
+## 📄 License
 
 VaultLog is licensed under the **Apache License 2.0**.
 
