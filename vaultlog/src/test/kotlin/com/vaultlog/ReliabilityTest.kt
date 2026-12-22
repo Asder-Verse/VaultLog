@@ -5,6 +5,8 @@ import android.app.Application
 import android.app.ApplicationExitInfo
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.vaultlog.core.CrashHandler
 import com.vaultlog.core.LogPipeline
 import com.vaultlog.core.SessionIds
@@ -123,6 +125,69 @@ public class ReliabilityTest {
         assertNull(SessionStore.readMeta(legacyClean)?.exitReason)
         assertNull(SessionStore.readMeta(clean)?.exitReason)
         assertEquals("anr", SessionStore.readMeta(anr)?.exitReason)
+    }
+
+    @Test
+    public fun `visible kills are uploaded and background kills only labelled`() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        val start = System.currentTimeMillis() - 3_600_000L
+        val kills = listOf(
+            Triple(ApplicationExitInfo.REASON_LOW_MEMORY, 100, "low_memory"),
+            Triple(ApplicationExitInfo.REASON_SIGNALED, 200, "killed"),
+            Triple(ApplicationExitInfo.REASON_LOW_MEMORY, 400, "background_kill"),
+        )
+        val dirs = kills.indices.map { closedSession(start + it, pid = 200 + it) }
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        kills.forEachIndexed { i, kill ->
+            Shadows.shadowOf(manager).addApplicationExitInfo(context.packageName, 200 + i, kill.first, 0)
+        }
+        val fields = listOf("mTimestamp", "mImportance").map { name ->
+            ApplicationExitInfo::class.java.getDeclaredField(name).apply { isAccessible = true }
+        }
+        manager.getHistoricalProcessExitReasons(null, 0, 16).forEach {
+            fields[0].setLong(it, start + 60_000)
+            fields[1].setInt(it, kills[it.pid - 200].second)
+        }
+
+        StartupReconciler(context, liveStore(), true, true, UploadOptions()).run()
+
+        assertEquals(kills.map { it.third }, dirs.map { SessionStore.readMeta(it)?.exitReason })
+        val queued = dirs.map { dir ->
+            val work = "vaultlog-upload-${dir.name.substringBefore("__")}"
+            WorkManager.getInstance(context).getWorkInfosForUniqueWork(work).get().size
+        }
+        assertEquals(listOf(1, 1, 0), queued)
+    }
+
+    @Test
+    public fun `clear removes earlier logs and context but keeps logging`() {
+        val closed = closedSession(System.currentTimeMillis() - 1_000, bytes = 10)
+        val store = liveStore()
+        val pipeline = pipeline(store)
+        store.setUser("user-42")
+        pipeline.offer(LogLevel.INFO, "t", "saved-before", null)
+        assertTrue(pipeline.flush(2_000))
+        pipeline.offer(LogLevel.INFO, "t", "pending-before", null)
+
+        assertTrue(pipeline.clear(2_000))
+        assertFalse(closed.exists())
+        assertFalse(File(dirOf(store), "meta.json").readText().contains("context"))
+
+        pipeline.offer(LogLevel.INFO, "t", "after", null)
+        assertTrue(pipeline.flush(2_000))
+        val text = textOf(dirOf(store))
+        assertTrue(text.contains("after"))
+        assertFalse(text.contains("before"))
+    }
+
+    @Test
+    public fun `clear reports a session it cannot delete`() {
+        val live = closedSession(System.currentTimeMillis() - 1_000, bytes = 10)
+        RandomAccessFile(File(live, "session.lock"), "rw").use { file ->
+            file.channel.lock()
+            assertFalse(pipeline(liveStore()).clear(2_000))
+        }
+        assertTrue(live.exists())
     }
 
     @Test

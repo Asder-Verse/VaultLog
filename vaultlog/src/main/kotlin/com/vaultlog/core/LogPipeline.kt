@@ -38,8 +38,9 @@ internal class LogPipeline(
 ) {
     private sealed interface Msg
     private class Entry(val entry: LogEntry) : Msg
-    private class Flush(val latch: CountDownLatch) : Msg {
-        @Volatile var saved = false
+    private class Request(val work: () -> Boolean) : Msg {
+        val latch = CountDownLatch(1)
+        @Volatile var succeeded = false
     }
     private object SaveMeta : Msg
 
@@ -114,11 +115,20 @@ internal class LogPipeline(
     }
 
     /** Persists everything; true only if it reached disk within [timeoutMs]. */
-    fun flush(timeoutMs: Long): Boolean {
-        val request = Flush(CountDownLatch(1))
+    fun flush(timeoutMs: Long): Boolean = runInOrder(timeoutMs, ::persist)
+
+    /** Discards everything logged before this call; true only if done within [timeoutMs]. */
+    fun clear(timeoutMs: Long): Boolean = runInOrder(timeoutMs) {
+        resetPending()
+        store.clear()
+    }
+
+    /** Runs [work] on the consumer, after every message already queued. */
+    private fun runInOrder(timeoutMs: Long, work: () -> Boolean): Boolean {
+        val request = Request(work)
         channel.trySend(request)
         return runCatching { request.latch.await(timeoutMs, TimeUnit.MILLISECONDS) }
-            .getOrDefault(false) && request.saved
+            .getOrDefault(false) && request.succeeded
     }
 
     /**
@@ -155,8 +165,8 @@ internal class LogPipeline(
                 if (e.level == LogLevel.ERROR) pendingHasError = true
                 for (sink in sinks) runCatching { sink.offer(e) }
             }
-            is Flush -> {
-                msg.saved = persist()
+            is Request -> {
+                msg.succeeded = runCatching(msg.work).getOrDefault(false)
                 msg.latch.countDown()
             }
             is SaveMeta -> store.saveMetaIfDirty()
@@ -167,12 +177,16 @@ internal class LogPipeline(
     private fun persist(): Boolean {
         val batch = pending.toByteArray()
         val count = pendingCount
-        pending.reset()
-        pendingCount = 0
-        pendingHasError = false
+        resetPending()
         val saved = (count == 0 || store.append(batch)) && store.sync()
         if (!saved) droppedCount.addAndGet(count.toLong())
         return saved
+    }
+
+    private fun resetPending() {
+        pending.reset()
+        pendingCount = 0
+        pendingHasError = false
     }
 
     private fun encode(e: LogEntry): ByteArray = (

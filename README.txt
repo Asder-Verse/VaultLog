@@ -121,6 +121,8 @@ Init options (defaults):
 Runtime controls (effective immediately, safe for server flags):
   VaultLog.setEnabled(boolean)
   VaultLog.setCrashlyticsMinLevel(level)
+  VaultLog.clearLogs()      deletes on-device logs, user ID and keys
+setEnabled(false) survives restarts until setEnabled(true).
 While disabled, setUser and key are ignored; call them again after enabling.
 Storage knobs are deliberately init-only.
 
@@ -138,7 +140,9 @@ Crash, ANR, native: the uncaught-exception chain is VaultLog ->
 Crashlytics -> system. ANRs and native crashes cannot be caught
 in-process, so a startup reconciler attributes them at next launch via
 ApplicationExitInfo (plus didCrashOnPreviousExecution), seals the
-session, and queues its upload.
+session, and queues its upload. On Android 11+, system kills while the
+app is visible are treated the same (low_memory, killed); routine
+background kills are only labelled (background_kill).
 
 Encryption without dependencies: each write-batch is an independent
 length-prefixed AES-256-GCM frame under a non-exportable Android

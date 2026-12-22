@@ -50,7 +50,7 @@ paths:
           description: Session start, epoch milliseconds.
         - in: header
           name: X-VaultLog-Exit-Reason
-          schema: { type: string, enum: [crash, anr, native, unknown] }
+          schema: { type: string, enum: [crash, anr, native, low_memory, killed, background_kill, unknown] }
           description: Why the session ended, when known at upload time.
       requestBody:
         required: true
@@ -121,7 +121,7 @@ paths:
           schema: { type: string }
         - in: query
           name: exitReason
-          schema: { type: string, enum: [crash, anr, native, unknown] }
+          schema: { type: string, enum: [crash, anr, native, low_memory, killed, background_kill, unknown] }
         - in: query
           name: from
           schema: { type: integer, format: int64 }

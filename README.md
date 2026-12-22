@@ -205,7 +205,7 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("com.github.Asder-Verse:VaultLog:v0.2.0")
+    implementation("com.github.Asder-Verse:VaultLog:v0.3.0")
 }
 ```
 
@@ -224,7 +224,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle
 dependencies {
-    implementation 'com.github.Asder-Verse:VaultLog:v0.2.0'
+    implementation 'com.github.Asder-Verse:VaultLog:v0.3.0'
 }
 ```
 </details>
@@ -404,7 +404,17 @@ VaultLog.setEnabled(true)
 VaultLog.setCrashlyticsMinLevel(LogLevel.WARN)
 ```
 
-While disabled, nothing is logged or uploaded, and `setUser` and `key` are ignored. Call them again after enabling.
+While disabled, nothing is logged or uploaded, and `setUser` and `key` are ignored. Call them again after enabling. Switching off survives app restarts until you call `setEnabled(true)`, so call that whenever your remote flag says on.
+
+On logout or account removal, delete everything stored on the device:
+
+```kotlin
+val cleared = VaultLog.clearLogs()
+```
+
+This also removes the user ID and custom keys and cancels queued uploads. Copies already uploaded and Crashlytics data are not touched. It returns `false` if it timed out or another running process still holds a session.
+
+`VaultLog.selfCheck()` shows whether logging and uploads work. `enabled=false` means the kill switch is on. `uploader=true` only means a destination is set; `lastUpload` is the latest result since app start (`none`, `ok`, `retrying` or `failed`, with the cause).
 
 Storage configuration is intentionally immutable after initialization.
 
@@ -454,6 +464,8 @@ Instead, on the next startup VaultLog reconciles previous execution using:
 - `Crashlytics.didCrashOnPreviousExecution()`
 
 The session is then sealed and queued for upload.
+
+On Android 11+, system kills are labelled too. If the app was visible, the session is marked `low_memory` or `killed` and uploaded. Kills in the background are routine, so they are marked `background_kill` and only uploaded by the periodic sweep or `uploadPendingSessions()`.
 
 ---
 
