@@ -139,7 +139,7 @@ internal class LogPipeline(
     }
 
     /** Applies all redactors; if one fails, the text is withheld rather than leaked. */
-    private fun redact(text: String): String =
+    fun redact(text: String): String =
         runCatching { redactors.fold(text) { acc, r -> r.redact(acc) } }
             .getOrDefault("[withheld: redactor failed]")
 

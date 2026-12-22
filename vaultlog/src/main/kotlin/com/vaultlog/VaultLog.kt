@@ -13,6 +13,7 @@ import com.vaultlog.core.ProcessName
 import com.vaultlog.core.SessionIds
 import com.vaultlog.core.StartupReconciler
 import com.vaultlog.model.LogLevel
+import com.vaultlog.redact.redactedWith
 import com.vaultlog.sink.CrashlyticsSink
 import com.vaultlog.sink.LogSink
 import com.vaultlog.sink.LogcatSink
@@ -176,20 +177,22 @@ public object VaultLog {
     /**
      * Non-fatal that respects Crashlytics' 8-per-session store: the first
      * occurrence per [fingerprint] is recorded as a real non-fatal, repeats
-     * are persisted locally and surfaced as counted log lines.
+     * are persisted locally and surfaced as counted log lines. If a redactor
+     * changes an exception message, Crashlytics gets a redacted copy instead.
      */
     @JvmStatic
     public fun issue(fingerprint: String, throwable: Throwable) {
         if (!enabled) return
         val ints = internals ?: return
         ints.pipeline.offer(LogLevel.ERROR, "Issue", "issue[$fingerprint]", throwable)
-        ints.crashlyticsSink?.issue(fingerprint, throwable)
+        ints.crashlyticsSink?.issue(fingerprint) { throwable.redactedWith(ints.pipeline::redact) }
     }
 
     // ---- context ----------------------------------------------------------
 
     @JvmStatic
     public fun setUser(userId: String) {
+        if (!enabled) return
         val ints = internals ?: return
         ints.crashlyticsSink?.setUser(userId)
         ints.store.setUser(userId)
@@ -198,13 +201,17 @@ public object VaultLog {
 
     @JvmStatic
     public fun key(key: String, value: String) {
+        if (!enabled) return
         val ints = internals ?: return
         ints.crashlyticsSink?.setKey(key, value)
         ints.store.setKey(key, value)
         ints.pipeline.saveMeta()
     }
 
-    /** Kill switch: when off, nothing is logged (crashes included) and no upload runs. */
+    /**
+     * Kill switch: when off, nothing is logged (crashes included), no upload runs,
+     * and [setUser] and [key] are ignored; call them again after switching back on.
+     */
     @JvmStatic
     public fun setEnabled(value: Boolean) {
         enabled = value
