@@ -370,9 +370,9 @@ Response contract (do not get this wrong):
 
 | Server returns | SDK behavior |
 |----------------|--------------|
-| 2xx | Stored — never resent |
+| 2xx | Stored. A closed session is never resent; a live one may be sent again |
 | 408 / 429 / 5xx | Retry with backoff |
-| Any other 4xx | **Permanent drop** |
+| Any other 4xx | No more retries for this attempt. Crash sessions are queued again at the next app start |
 
 Fetch and search endpoints in the spec are for internal tooling only.
 
@@ -386,7 +386,7 @@ Full narrative spec — flows, storage and index guidance, security checklist, a
 
 | Option | Default | Description |
 |---------|----------|-------------|
-| `crashlytics.minLevel` | INFO | DEBUG/VERBOSE remain local |
+| `crashlytics.minLevel` | INFO | DEBUG/VERBOSE never go to Crashlytics |
 | `localStore.maxTotalBytes` | 20 MB | Global storage cap |
 | `localStore.retentionDays` | 7 | Session retention |
 | `localStore.encrypted` | true | Android Keystore AES-256-GCM |

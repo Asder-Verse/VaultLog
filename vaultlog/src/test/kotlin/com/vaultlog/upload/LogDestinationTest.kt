@@ -1,17 +1,21 @@
 package com.vaultlog.upload
 
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The integration-time destination switch resolves to the right uploader.
  *
- * Only the HostServer branch is exercised here: it is pure JVM. The
- * FirebaseStorage branch requires the (compileOnly) firebase-storage classes on
- * the runtime classpath and the Android Keystore, so its behaviour is covered by
- * instrumentation tests rather than a plain unit test.
+ * firebase-storage is compileOnly and absent from the test classpath, which is
+ * exactly the situation of a host that forgot to add it.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
 public class LogDestinationTest {
 
     @Test
@@ -23,6 +27,11 @@ public class LogDestinationTest {
 
         assertNotNull(uploader)
         assertTrue(uploader is HttpLogUploader)
+    }
+
+    @Test
+    public fun `FirebaseStorage without its dependency disables uploads`() {
+        assertNull(LogDestination.FirebaseStorage().createUploader())
     }
 
     @Test

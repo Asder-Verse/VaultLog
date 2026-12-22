@@ -12,10 +12,12 @@ info:
     Key invariants the server MUST honor:
     - PUT is an idempotent upsert keyed by sessionId (latest write wins).
       WorkManager retries and re-uploads of a still-growing session depend on it.
-    - 2xx tells the SDK the session is delivered; it will never resend it.
-    - 408/429/5xx tell the SDK to retry with exponential backoff (max 5 attempts).
-    - Any other 4xx tells the SDK to PERMANENTLY drop the upload attempt —
-      never use 4xx for transient conditions.
+    - 2xx tells the SDK the session is delivered. A closed session is never
+      resent; a live session may be sent again with more lines.
+    - 408/429/5xx tell the SDK to retry with exponential backoff (max 5 retries).
+    - Any other 4xx tells the SDK to stop retrying this attempt. Crash sessions
+      are queued again at the next app start. Never use 4xx for transient
+      conditions.
 servers:
   - url: https://api.example.com/v1/diagnostics
 security:
@@ -60,7 +62,7 @@ paths:
               description: gzip of JSON Lines (see LogLine schema).
       responses:
         '204':
-          description: Stored (or overwritten). SDK marks the session uploaded.
+          description: Stored (or overwritten). SDK marks a closed session uploaded.
         '401':
           description: >-
             Invalid/expired credentials. SDK treats this as PERMANENT for the
@@ -71,7 +73,9 @@ paths:
         '429':
           description: Rate limited. SDK retries with backoff.
           headers:
-            Retry-After: { schema: { type: integer } }
+            Retry-After:
+              description: For other clients; the SDK uses its own backoff.
+              schema: { type: integer }
         '5XX':
           description: Server error. SDK retries with backoff.
 
@@ -111,7 +115,7 @@ paths:
         - in: query
           name: userId
           schema: { type: string }
-          description: As reported by the app via VaultLog.setUser (if you index it).
+          description: From the auth token at ingest; the SDK does not send a user ID.
         - in: query
           name: appVersion
           schema: { type: string }
@@ -166,7 +170,7 @@ components:
         level:  { type: string, enum: [VERBOSE, DEBUG, INFO, WARN, ERROR] }
         tag:    { type: string }
         thread: { type: string }
-        msg:    { type: string, description: PII-redacted client-side before persistence. }
+        msg:    { type: string, description: Redacted client-side by the redactors the app enables. }
         stack:  { type: string, description: Present when a throwable was attached. }
 
     SessionIndexEntry:

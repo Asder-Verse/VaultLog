@@ -39,7 +39,10 @@ public sealed class LogDestination {
         is FirebaseStorage ->
             // firebase-storage is compileOnly for the library; loading the
             // uploader fails cleanly if the host didn't add the dependency.
-            runCatching<LogUploader> { FirebaseStorageUploader(pathPrefix, bucketUrl) }
+            runCatching<LogUploader> {
+                Class.forName("com.google.firebase.storage.FirebaseStorage")
+                FirebaseStorageUploader(pathPrefix, bucketUrl)
+            }
                 .getOrElse { t ->
                     Log.e(
                         "VaultLog",
