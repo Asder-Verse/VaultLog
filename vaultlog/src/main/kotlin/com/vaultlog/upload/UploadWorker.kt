@@ -39,24 +39,50 @@ internal class UploadWorker(
             }
             if (read.unreadable > 0) {
                 Log.w("VaultLog", "session $sessionId: ${read.unreadable} unreadable frames")
-                if (read.readable == 0) return Result.failure()
+                if (read.readable == 0) {
+                    report(internals, "failed (logs unreadable)")
+                    return Result.failure()
+                }
             }
             return when (val result = runCatching { uploader.upload(meta, gz) }
                 .getOrElse { UploadResult.Retry(it) }) {
                 is UploadResult.Success -> {
                     if (!wasLive) SessionStore.markUploaded(dir)
+                    report(internals, "ok")
                     Result.success()
                 }
-                is UploadResult.Retry ->
-                    if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
-                is UploadResult.Fail -> Result.failure()
+                is UploadResult.Retry -> {
+                    val willRetry = runAttemptCount < MAX_ATTEMPTS
+                    report(internals, if (willRetry) "retrying" else "failed", result.cause)
+                    if (willRetry) Result.retry() else Result.failure()
+                }
+                is UploadResult.Fail -> {
+                    report(internals, "failed", result.cause)
+                    Result.failure()
+                }
             }
         } finally {
             gz.delete()
         }
     }
 
-    private companion object {
-        const val MAX_ATTEMPTS = 5
+    /** Keeps the outcome for selfCheck() and logs a warning unless it succeeded. */
+    private fun report(internals: VaultLog.Internals, outcome: String, cause: Throwable? = null) {
+        val detail = cause?.let {
+            " (${it.javaClass.simpleName}: ${it.message?.lineSequence()?.first()?.take(200)})"
+        }.orEmpty()
+        val status = internals.pipeline.redact(outcome + detail)
+        internals.lastUpload = status
+        if (outcome != "ok") Log.w("VaultLog", "upload $status")
+    }
+
+    companion object {
+        private const val MAX_ATTEMPTS = 5
+
+        /** Decrypted upload files, normally deleted as soon as an upload ends. */
+        fun tempFiles(context: Context): List<File> =
+            context.cacheDir.listFiles { f ->
+                f.name.startsWith("vaultlog-") && f.name.endsWith(".jsonl.gz")
+            }.orEmpty().toList()
     }
 }

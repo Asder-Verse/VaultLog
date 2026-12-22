@@ -31,6 +31,7 @@ public class UploadWorkerTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val uploads = mutableListOf<String>()
+    private var rejection: UploadResult? = null
     private val plainFrame = byteArrayOf(0) + "ok\n".toByteArray()
     private val unreadableFrame = ByteArray(40).also { it[0] = 1; it[1] = 12 }
 
@@ -63,6 +64,7 @@ public class UploadWorkerTest {
             uploadConstraints { periodicSweepHours = 6 }
             uploader(object : LogUploader {
                 override suspend fun upload(meta: SessionMeta, gzippedLog: File): UploadResult {
+                    rejection?.let { return it }
                     uploads += GZIPInputStream(gzippedLog.inputStream()).reader().readText()
                     return UploadResult.Success
                 }
@@ -71,6 +73,7 @@ public class UploadWorkerTest {
         VaultLog.i("test", "hello-live")
         assertTrue(VaultLog.flush())
         VaultLog.uploadCurrentSession()
+        assertTrue(VaultLog.selfCheck().contains("lastUpload=none"))
 
         val liveId = checkNotNull(VaultLog.sessionId)
         assertEquals(Result.success(), upload(liveId))
@@ -80,10 +83,21 @@ public class UploadWorkerTest {
         val complete = closedSession(plainFrame)
         assertEquals(Result.success(), upload(idOf(complete)))
         assertTrue(SessionStore.isUploaded(complete))
+        assertTrue(VaultLog.selfCheck().contains("lastUpload=ok"))
 
         val unreadable = closedSession(unreadableFrame)
         assertEquals(Result.failure(), upload(idOf(unreadable)))
         assertFalse(SessionStore.isUploaded(unreadable))
+
+        val rejected = closedSession(plainFrame)
+        rejection = UploadResult.Retry(IllegalStateException("HTTP 503"))
+        assertEquals(Result.retry(), upload(idOf(rejected)))
+        assertTrue(VaultLog.selfCheck().contains("lastUpload=retrying (IllegalStateException: HTTP 503)"))
+        rejection = UploadResult.Fail(IllegalStateException("HTTP 403"))
+        assertEquals(Result.failure(), upload(idOf(rejected)))
+        assertTrue(VaultLog.selfCheck().contains("lastUpload=failed (IllegalStateException: HTTP 403)"))
+        assertFalse(SessionStore.isUploaded(rejected))
+        rejection = null
 
         VaultLog.setEnabled(false)
         val whileDisabled = closedSession(plainFrame)
@@ -98,5 +112,20 @@ public class UploadWorkerTest {
 
         assertEquals(2, uploads.size)
         assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("vaultlog-") })
+
+        assertTrue(VaultLog.clearLogs())
+        assertFalse(complete.exists())
+
+        restart()
+        assertFalse(VaultLog.isEnabled)
+        VaultLog.setEnabled(true)
+        restart()
+        assertTrue(VaultLog.isEnabled)
+    }
+
+    /** Forgets the initialized state, as a new process would, and initializes again. */
+    private fun restart() {
+        VaultLog::class.java.getDeclaredField("internals").apply { isAccessible = true }.set(VaultLog, null)
+        VaultLog.init(context) { localStore { encrypted = false } }
     }
 }

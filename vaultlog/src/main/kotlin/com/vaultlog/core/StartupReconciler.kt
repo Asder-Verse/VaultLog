@@ -1,6 +1,7 @@
 package com.vaultlog.core
 
 import android.app.ActivityManager
+import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
@@ -9,6 +10,7 @@ import com.vaultlog.UploadOptions
 import com.vaultlog.model.SessionMeta
 import com.vaultlog.store.SessionStore
 import com.vaultlog.upload.UploadScheduler
+import com.vaultlog.upload.UploadWorker
 import java.io.File
 
 /**
@@ -75,9 +77,7 @@ internal class StartupReconciler(
     /** Removes decrypted upload files orphaned by a process kill mid-upload. */
     private fun deleteStaleUploadFiles() {
         val cutoff = System.currentTimeMillis() - 3_600_000L
-        context.cacheDir.listFiles { f ->
-            f.name.startsWith("vaultlog-") && f.name.endsWith(".jsonl.gz") && f.lastModified() < cutoff
-        }?.forEach { it.delete() }
+        UploadWorker.tempFiles(context).filter { it.lastModified() < cutoff }.forEach { it.delete() }
     }
 
     private fun maybeEnqueue(dir: File, reason: String?) {
@@ -100,8 +100,17 @@ internal class StartupReconciler(
         ApplicationExitInfo.REASON_CRASH -> "crash"
         ApplicationExitInfo.REASON_CRASH_NATIVE -> "native"
         ApplicationExitInfo.REASON_ANR -> "anr"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> killReason(info, "low_memory")
+        ApplicationExitInfo.REASON_SIGNALED,
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+        -> killReason(info, "killed")
         else -> null
     }
+
+    /** Android routinely kills background apps, so those get a label that is not auto-uploaded. */
+    private fun killReason(info: ApplicationExitInfo, whenVisible: String): String =
+        if (info.importance <= RunningAppProcessInfo.IMPORTANCE_VISIBLE) whenVisible
+        else "background_kill"
 
     private fun suffixOf(processName: String): String =
         if (processName == context.packageName) "main"
@@ -109,6 +118,6 @@ internal class StartupReconciler(
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     private companion object {
-        val ABNORMAL = setOf("crash", "anr", "native")
+        val ABNORMAL = setOf("crash", "anr", "native", "low_memory", "killed")
     }
 }

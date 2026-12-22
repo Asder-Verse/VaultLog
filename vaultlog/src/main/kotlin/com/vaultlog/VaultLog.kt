@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.os.Bundle
+import android.util.Log
 import com.vaultlog.core.CrashHandler
 import com.vaultlog.core.LogPipeline
 import com.vaultlog.core.ProcessName
@@ -21,6 +22,7 @@ import com.vaultlog.store.Crypto
 import com.vaultlog.store.SessionStore
 import com.vaultlog.upload.LogUploader
 import com.vaultlog.upload.UploadScheduler
+import com.vaultlog.upload.UploadWorker
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -48,7 +50,9 @@ public object VaultLog {
         val crashlyticsOptions: CrashlyticsOptions,
         val uploader: LogUploader?,
         val uploadOptions: UploadOptions,
-    )
+    ) {
+        @Volatile var lastUpload: String = "none"
+    }
 
     @Volatile private var internals: Internals? = null
     @Volatile private var enabled: Boolean = true
@@ -63,7 +67,7 @@ public object VaultLog {
             if (internals != null) return
             val app = context.applicationContext
             val builder = VaultLogConfigBuilder().apply(configure)
-            enabled = builder.enabled
+            enabled = builder.enabled && !switchedOffFile(app).exists()
 
             val sessionStart = System.currentTimeMillis()
             val sessionId = SessionIds.new(sessionStart)
@@ -211,10 +215,36 @@ public object VaultLog {
     /**
      * Kill switch: when off, nothing is logged (crashes included), no upload runs,
      * and [setUser] and [key] are ignored; call them again after switching back on.
+     * Call after [init]. Switching off survives restarts, even if init sets
+     * `enabled = true`, until this is called with true.
      */
     @JvmStatic
     public fun setEnabled(value: Boolean) {
-        enabled = value
+        synchronized(this) {
+            enabled = value
+            val file = switchedOffFile(internals?.appContext ?: return)
+            runCatching {
+                if (value) file.delete() else file.createNewFile()
+                check(file.exists() != value)
+            }.onFailure { Log.w("VaultLog", "kill switch not saved for the next start", it) }
+        }
+    }
+
+    private fun switchedOffFile(context: Context) = File(SessionStore.rootDir(context), "disabled")
+
+    /**
+     * Deletes all on-device logs, the user ID and custom keys, and cancels queued
+     * uploads; call it on logout or account removal. Works while disabled. An upload
+     * already running may finish, and Crashlytics and uploaded copies are untouched.
+     * False if it timed out or something remains, such as another process's live session.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun clearLogs(timeoutMs: Long = 2_000): Boolean {
+        val ints = internals ?: return false
+        UploadScheduler.cancelUploads(ints.appContext)
+        UploadWorker.tempFiles(ints.appContext).forEach { it.delete() }
+        return ints.pipeline.clear(timeoutMs)
     }
 
     /**
@@ -264,14 +294,19 @@ public object VaultLog {
     public fun flush(timeoutMs: Long = 2_000): Boolean =
         internals?.pipeline?.flush(timeoutMs) ?: false
 
-    /** One-line integration status; also emitted at INFO through the pipeline. */
+    /**
+     * One-line integration status; also emitted at INFO through the pipeline.
+     * `uploader` only says a destination is set. `lastUpload` is the result of the
+     * latest attempt since app start: none, ok, retrying or failed, with the cause.
+     */
     @JvmStatic
     public fun selfCheck(): String {
         val ints = internals
             ?: return "VaultLog NOT INITIALIZED — call VaultLog.init in Application.onCreate"
         val status = "VaultLog ok session=${ints.store.sessionId} " +
             "crashlytics=${ints.crashlyticsSink != null} encrypted=${ints.crypto.available} " +
-            "uploader=${ints.uploader != null} dropped=${ints.pipeline.droppedCount.get()}"
+            "uploader=${ints.uploader != null} lastUpload=${ints.lastUpload} " +
+            "dropped=${ints.pipeline.droppedCount.get()}"
         i("VaultLog", status)
         return status
     }

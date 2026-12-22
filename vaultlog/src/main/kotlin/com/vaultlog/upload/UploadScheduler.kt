@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 internal object UploadScheduler {
 
     const val KEY_SESSION_ID = "sessionId"
+    private const val UPLOAD_TAG = "vaultlog-upload"
 
     private fun constraints(options: UploadOptions): Constraints =
         Constraints.Builder()
@@ -32,7 +33,7 @@ internal object UploadScheduler {
      */
     private fun withWorkManager(context: Context, block: (WorkManager) -> Unit) {
         runCatching { block(WorkManager.getInstance(context)) }
-            .onFailure { Log.w("VaultLog", "WorkManager unavailable, upload not scheduled", it) }
+            .onFailure { Log.w("VaultLog", "WorkManager unavailable, upload not scheduled or cancelled", it) }
     }
 
     /** Routine shipping of all sealed sessions; see [UploadOptions.periodicSweepHours]. */
@@ -47,10 +48,16 @@ internal object UploadScheduler {
         }
     }
 
+    /** Cancels queued session uploads; the periodic sweep stays scheduled. */
+    fun cancelUploads(context: Context) {
+        withWorkManager(context) { it.cancelAllWorkByTag(UPLOAD_TAG) }
+    }
+
     fun enqueue(context: Context, sessionId: String, options: UploadOptions) {
         val constraints = constraints(options)
 
         val request = OneTimeWorkRequestBuilder<UploadWorker>()
+            .addTag(UPLOAD_TAG)
             .setInputData(workDataOf(KEY_SESSION_ID to sessionId))
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)

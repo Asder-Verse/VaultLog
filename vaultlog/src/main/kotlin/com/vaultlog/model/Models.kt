@@ -35,7 +35,7 @@ public class SessionMeta(
     public val processName: String,
     public val appVersion: String,
     public val startedAtEpochMillis: Long,
-    /** "crash" | "anr" | "native" | null while unknown/clean. */
+    /** crash, anr, native, low_memory, killed, background_kill; null while unknown or clean. */
     public val exitReason: String?,
     internal val pid: Int? = null,
 )

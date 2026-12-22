@@ -181,6 +181,27 @@ internal class SessionStore(
         }
     }
 
+    /**
+     * Deletes every closed session, plus this session's logs, user ID and keys.
+     * False if anything is left, including sessions of other running processes.
+     */
+    @Synchronized
+    fun clear(): Boolean {
+        runCatching { out?.close() }
+        runCatching { fileStream?.close() }
+        out = null
+        fileStream = null
+        chunkIndex++
+        chunksOf(dir).forEach { it.second.delete() }
+        changeMeta { listOf("userId", "keys").forEach(hostContext::remove) }
+        saveMetaIfDirty()
+        root.listFiles { f -> f.isDirectory }.orEmpty()
+            .filterNot(::isLive)
+            .forEach { it.deleteRecursively() }
+        val onlyOwnLeft = root.listFiles { f -> f.isDirectory }.orEmpty().all { it.name == dir.name }
+        return onlyOwnLeft && chunksOf(dir).isEmpty() && !metaDirty
+    }
+
     // ---- read / maintenance (used by reconciler + upload worker) ----------
 
     companion object {
