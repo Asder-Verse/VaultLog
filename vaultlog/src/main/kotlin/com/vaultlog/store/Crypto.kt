@@ -23,8 +23,8 @@ import javax.crypto.spec.GCMParameterSpec
  *   [1 byte flag: 0=plaintext, 1=AES-GCM][if 1: 1 byte ivLen + iv][payload]
  *
  * If a batch cannot be encrypted, encrypt() returns null and the batch is dropped
- * and counted. Hosts can opt in to marked plaintext frames instead. Batches (not lines) are encrypted, so Keystore
- * round-trips are amortized to a few per minute.
+ * and counted. Hosts can opt in to marked plaintext frames instead. Batches (not
+ * lines) are encrypted, so Keystore round-trips are amortized to a few per minute.
  */
 internal class Crypto private constructor(
     private val key: SecretKey?,

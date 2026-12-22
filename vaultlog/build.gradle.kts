@@ -44,6 +44,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.timber)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.androidx.work.testing)
 }
 
 publishing {

@@ -4,9 +4,9 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
-import com.vaultlog.model.SessionMeta
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.vaultlog.UploadOptions
+import com.vaultlog.model.SessionMeta
 import com.vaultlog.store.SessionStore
 import com.vaultlog.upload.UploadScheduler
 import java.io.File

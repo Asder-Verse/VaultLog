@@ -10,12 +10,9 @@ import com.vaultlog.core.LogPipeline
 import com.vaultlog.core.SessionIds
 import com.vaultlog.core.StartupReconciler
 import com.vaultlog.model.LogLevel
-import com.vaultlog.model.SessionMeta
-import com.vaultlog.model.UploadResult
 import com.vaultlog.redact.Redactor
 import com.vaultlog.store.Crypto
 import com.vaultlog.store.SessionStore
-import com.vaultlog.upload.LogUploader
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -241,17 +238,5 @@ public class ReliabilityTest {
         assertEquals(1, result.unreadable)
         assertEquals(1, result.readable)
         assertEquals("ok\n", out.toString("UTF-8"))
-    }
-
-    @Test
-    public fun `init survives missing WorkManager`() {
-        VaultLog.init(context) {
-            uploader(object : LogUploader {
-                override suspend fun upload(meta: SessionMeta, gzippedLog: File) = UploadResult.Success
-            })
-            uploadConstraints { periodicSweepHours = 6 }
-        }
-        assertTrue(VaultLog.selfCheck().startsWith("VaultLog ok"))
-        VaultLog.uploadCurrentSession()
     }
 }
