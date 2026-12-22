@@ -90,6 +90,12 @@ public class UploadWorkerTest {
         assertEquals(Result.failure(), upload(idOf(whileDisabled)))
         assertFalse(SessionStore.isUploaded(whileDisabled))
 
+        VaultLog.setUser("user-42")
+        VaultLog.key("branch", "north")
+        VaultLog.flush()
+        val liveMeta = File(checkNotNull(SessionStore.findSessionDir(context, liveId)), "meta.json")
+        assertFalse(liveMeta.readText().contains("context"))
+
         assertEquals(2, uploads.size)
         assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("vaultlog-") })
     }

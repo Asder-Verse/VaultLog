@@ -55,11 +55,11 @@ internal class CrashlyticsSink(
     }
 
     /** First occurrence per fingerprint becomes a real non-fatal; repeats become counted lines. */
-    fun issue(fingerprint: String, throwable: Throwable) {
+    fun issue(fingerprint: String, throwable: () -> Throwable) {
         val count = issueCounts.getOrPut(fingerprint) { AtomicInteger(0) }.incrementAndGet()
         if (count == 1) {
             crashlytics.setCustomKey("vaultlog_issue_last", fingerprint)
-            crashlytics.recordException(throwable)
+            crashlytics.recordException(throwable())
         } else if (Integer.bitCount(count) == 1) { // 2, 4, 8, ... keep budget flat
             send("issue[$fingerprint] repeated x$count")
         }

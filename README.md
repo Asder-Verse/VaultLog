@@ -205,7 +205,7 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("com.github.Asder-Verse:VaultLog:v0.1.0")
+    implementation("com.github.Asder-Verse:VaultLog:v0.2.0")
 }
 ```
 
@@ -224,7 +224,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle
 dependencies {
-    implementation 'com.github.Asder-Verse:VaultLog:v0.1.0'
+    implementation 'com.github.Asder-Verse:VaultLog:v0.2.0'
 }
 ```
 </details>
@@ -404,6 +404,8 @@ VaultLog.setEnabled(true)
 VaultLog.setCrashlyticsMinLevel(LogLevel.WARN)
 ```
 
+While disabled, nothing is logged or uploaded, and `setUser` and `key` are ignored. Call them again after enabling.
+
 Storage configuration is intentionally immutable after initialization.
 
 ---
@@ -490,6 +492,7 @@ Behavior:
 
 - First occurrence → Real Crashlytics non-fatal
 - Repeated occurrences → Counted log entries
+- Exception message changed by a redactor → Crashlytics gets a `RedactedException` copy with the original stack trace
 
 Result:
 
@@ -515,7 +518,29 @@ Features:
 
 What survives when queues fill, budgets run out, or storage overflows — green is kept or protected, red is dropped or evicted:
 
-<img width="2976" height="3360" alt="vaultlog_log_priority_on_failure" src="https://github.com/user-attachments/assets/d50d4e7f-d7d9-44be-b095-3b04091997ea" />
+```mermaid
+flowchart TD
+    A[New log call] --> B{Memory queue full?}
+    B -- yes --> C[Drop oldest queued entry, counted]
+    C --> D[Redact PII once]
+    B -- no --> D
+    D --> E{Keystore encrypt ok?}
+    E -- no --> F{Plaintext fallback allowed?}
+    F -- "no (default)" --> G[Batch dropped, counted]
+    F -- yes --> H{Disk write ok?}
+    E -- yes --> H
+    H -- no --> G
+    H -- yes --> I{Over quota or retention?}
+    I -- yes --> J[Evict oldest closed sessions, then oldest live chunks]
+    I -- no --> K[Kept on device]
+    D --> L{Severity at or above Crashlytics gate?}
+    L -- yes --> M[Sent to Crashlytics]
+    L -- no --> N[Local only]
+    classDef kept fill:#eaf3de,stroke:#3b6d11,color:#173404
+    classDef lost fill:#fcebeb,stroke:#a32d2d,color:#501313
+    class K,M,N kept
+    class C,G,J lost
+```
 
 
 Priority order, spelled out:

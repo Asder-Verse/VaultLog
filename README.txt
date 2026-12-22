@@ -121,6 +121,7 @@ Init options (defaults):
 Runtime controls (effective immediately, safe for server flags):
   VaultLog.setEnabled(boolean)
   VaultLog.setCrashlyticsMinLevel(level)
+While disabled, setUser and key are ignored; call them again after enabling.
 Storage knobs are deliberately init-only.
 
 
