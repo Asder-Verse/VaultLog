@@ -109,7 +109,7 @@ JSONL, including DEBUG lines that never went to Firebase.
 CONFIGURATION
 -------------
 Init options (defaults):
-  crashlytics.minLevel      INFO      DEBUG/VERBOSE never leave the device
+  crashlytics.minLevel      INFO      DEBUG/VERBOSE never go to Crashlytics
   localStore.maxTotalBytes  20 MB     global cap, oldest logs evicted
   localStore.retentionDays  7         align with data-retention policy
   localStore.encrypted      true      Android Keystore AES-256-GCM

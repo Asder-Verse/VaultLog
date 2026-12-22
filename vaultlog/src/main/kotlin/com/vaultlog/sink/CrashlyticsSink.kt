@@ -92,7 +92,7 @@ internal class CrashlyticsSink(
     }
 
     private fun send(line: String) {
-        spent.addAndGet(line.length + 1)
+        spent.addAndGet(line.toByteArray().size + 1)
         crashlytics.log(line)
     }
 
