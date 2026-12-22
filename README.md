@@ -2,7 +2,7 @@
 
 > **Loss-proof logging companion for Firebase Crashlytics.**
 
-[![JitPack](https://jitpack.io/v/SourabhSuman007/VaultLog.svg)](https://jitpack.io/#SourabhSuman007/VaultLog)
+[![JitPack](https://jitpack.io/v/Asder-Verse/VaultLog.svg)](https://jitpack.io/#Asder-Verse/VaultLog)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 Every log line survives on the device, encrypted. Crashlytics gets a budget-managed subset that never overflows its buffer. The full session log is one lookup away from any crash report.
@@ -187,7 +187,7 @@ Useful for:
 
 ### 📥 Installation
 
-VaultLog is published via [JitPack](https://jitpack.io/#SourabhSuman007/VaultLog).
+VaultLog is published via [JitPack](https://jitpack.io/#Asder-Verse/VaultLog).
 
 **1. Add the JitPack repository** (`settings.gradle.kts`):
 
@@ -201,11 +201,11 @@ dependencyResolutionManagement {
 }
 ```
 
-**2. Add the dependency** (`app/build.gradle.kts`) — use the latest tag from [Releases](https://github.com/SourabhSuman007/VaultLog/releases):
+**2. Add the dependency** (`app/build.gradle.kts`) — use the latest tag from [Releases](https://github.com/Asder-Verse/VaultLog/releases):
 
 ```kotlin
 dependencies {
-    implementation("com.github.SourabhSuman007:VaultLog:v0.1.0")
+    implementation("com.github.Asder-Verse:VaultLog:v0.1.0")
 }
 ```
 
@@ -224,7 +224,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle
 dependencies {
-    implementation 'com.github.SourabhSuman007:VaultLog:v0.1.0'
+    implementation 'com.github.Asder-Verse:VaultLog:v0.1.0'
 }
 ```
 </details>
@@ -390,6 +390,7 @@ Full narrative spec — flows, storage and index guidance, security checklist, a
 | `localStore.maxTotalBytes` | 20 MB | Global storage cap |
 | `localStore.retentionDays` | 7 | Session retention |
 | `localStore.encrypted` | true | Android Keystore AES-256-GCM |
+| `localStore.allowPlaintextFallback` | false | If the Keystore fails: `false` drops local logs and counts them, `true` stores them unencrypted |
 | `logcatMirror` | true | Mirror logs to Logcat |
 | `enabled` | true | Global kill switch |
 
@@ -411,19 +412,17 @@ Storage configuration is intentionally immutable after initialization.
 
 ### 💽 Zero-Loss Logging
 
-Logs are never intentionally discarded.
+Logs are kept unless a storage limit, queue overflow, write failure or Keystore failure prevents it. Queue, write and Keystore losses are counted in `VaultLog.selfCheck()`.
 
 Flush occurs when any of the following happens:
 
 - 50 log entries accumulated
-- 2 seconds elapsed
+- 2 seconds since the oldest unsaved entry
 - ERROR logged
 - Application lifecycle stop
 - Crash interception
 
-Only one loss window exists:
-
-> Hard process termination during an unflushed batch.
+A hard process kill can also lose the current unflushed batch (at most about 2 seconds of logs).
 
 ---
 
@@ -472,7 +471,7 @@ Design goals:
 - No `security-crypto`
 - No protobuf conflicts
 
-If Keystore unexpectedly fails, a batch can be explicitly marked as plaintext instead of silently disappearing.
+If the Keystore fails, affected batches are dropped and counted, never written unencrypted. Set `localStore { allowPlaintextFallback = true }` to store them as marked plaintext instead.
 
 ---
 
@@ -523,13 +522,13 @@ Priority order, spelled out:
 
 1. **Crash / ERROR wins everywhere** — ERROR flushes to disk immediately, always passes the Crashlytics gate, and a crash flushes everything before the report is handed over.
 
-2. **New beats old in bounded spaces** — queue overflow drops the *oldest queued* entry (counted); store quota and retention evict the *oldest sessions*, never the current one.
+2. **New beats old in bounded spaces** — queue overflow drops the *oldest queued* entry (counted); store quota and retention evict the *oldest sessions* first, then the current session's oldest chunks if it exceeds the quota alone.
 
 3. **Old beats new in Crashlytics** — already-sent lines are never evicted; instead *new low-severity* lines are filtered as budget is spent. Filtered lines stay on disk.
 
 4. **First beats duplicates for non-fatals** — `issue()` gives the first fingerprint a Crashlytics slot; newer repeats become counted log lines.
 
-5. **Degrade before drop** — Keystore failure yields a flagged plaintext frame; the only true loss point is a disk I/O failure, which is logged, never silent.
+5. **Never silent** - Keystore and disk failures drop the affected batch, log a warning and add to the `selfCheck()` dropped count. Plaintext fallback is opt-in.
 
 ---
 

@@ -1,6 +1,7 @@
 package com.vaultlog.upload
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.vaultlog.VaultLog
@@ -23,6 +24,7 @@ internal class UploadWorker(
         // here is a transient ordering race, not a failure.
         val internals = VaultLog.internalsOrNull() ?: return Result.retry()
         val uploader = internals.uploader ?: return Result.failure()
+        if (!VaultLog.isEnabled) return Result.failure()
         val sessionId = inputData.getString(UploadScheduler.KEY_SESSION_ID)
             ?: return Result.failure()
         val dir = SessionStore.findSessionDir(applicationContext, sessionId)
@@ -31,13 +33,18 @@ internal class UploadWorker(
 
         val gz = File(applicationContext.cacheDir, "vaultlog-$sessionId.jsonl.gz")
         try {
-            GZIPOutputStream(gz.outputStream().buffered()).use { out ->
+            val wasLive = SessionStore.isLive(dir)
+            val read = GZIPOutputStream(gz.outputStream().buffered()).use { out ->
                 SessionStore.readSessionTo(dir, internals.crypto, out)
+            }
+            if (read.unreadable > 0) {
+                Log.w("VaultLog", "session $sessionId: ${read.unreadable} unreadable frames")
+                if (read.readable == 0) return Result.failure()
             }
             return when (val result = runCatching { uploader.upload(meta, gz) }
                 .getOrElse { UploadResult.Retry(it) }) {
                 is UploadResult.Success -> {
-                    SessionStore.markUploaded(dir)
+                    if (!wasLive) SessionStore.markUploaded(dir)
                     Result.success()
                 }
                 is UploadResult.Retry ->

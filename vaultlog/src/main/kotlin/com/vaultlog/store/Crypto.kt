@@ -1,9 +1,13 @@
 package com.vaultlog.store
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Log
+import java.io.File
+import java.io.RandomAccessFile
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -18,27 +22,32 @@ import javax.crypto.spec.GCMParameterSpec
  * Frame layout (what encrypt() returns / decrypt() accepts):
  *   [1 byte flag: 0=plaintext, 1=AES-GCM][if 1: 1 byte ivLen + iv][payload]
  *
- * The flag makes a rare mid-session Keystore failure non-fatal: that batch is
- * written as a marked plaintext frame instead of being dropped, preserving the
- * no-silent-loss guarantee. Batches (not lines) are encrypted, so Keystore
- * round-trips are amortized to a few per minute.
+ * If a batch cannot be encrypted, encrypt() returns null and the batch is dropped
+ * and counted. Hosts can opt in to marked plaintext frames instead. Batches (not
+ * lines) are encrypted, so Keystore round-trips are amortized to a few per minute.
  */
-internal class Crypto private constructor(private val key: SecretKey?) {
+internal class Crypto private constructor(
+    private val key: SecretKey?,
+    private val allowPlaintext: Boolean,
+) {
 
     val available: Boolean get() = key != null
 
-    fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray {
-        val k = key ?: return frame(FLAG_PLAIN, null, plaintext)
+    fun encrypt(plaintext: ByteArray, associatedData: ByteArray): ByteArray? {
+        val k = key ?: return plainFrameOrNull(plaintext)
         return runCatching {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, k) // Keystore generates a random IV
             cipher.updateAAD(associatedData)
             frame(FLAG_GCM, cipher.iv, cipher.doFinal(plaintext))
         }.getOrElse { t ->
-            Log.w(TAG, "encrypt failed, writing marked plaintext frame", t)
-            frame(FLAG_PLAIN, null, plaintext)
+            Log.w(TAG, "encrypt failed, plaintext fallback=$allowPlaintext", t)
+            plainFrameOrNull(plaintext)
         }
     }
+
+    private fun plainFrameOrNull(plaintext: ByteArray): ByteArray? =
+        if (allowPlaintext) frame(FLAG_PLAIN, null, plaintext) else null
 
     fun decrypt(ciphertext: ByteArray, associatedData: ByteArray): ByteArray {
         require(ciphertext.isNotEmpty()) { "empty frame" }
@@ -82,19 +91,37 @@ internal class Crypto private constructor(private val key: SecretKey?) {
         private const val FLAG_GCM: Byte = 1
 
         /** No-op crypto for `encrypted = false` (debug builds). */
-        fun disabled(): Crypto = Crypto(null)
+        fun disabled(): Crypto = Crypto(null, allowPlaintext = true)
 
         /**
-         * Never throws: on any Keystore failure the store keeps working with
-         * plaintext frames and the condition is surfaced through selfCheck().
+         * Never throws. Without a usable key, batches are dropped and counted,
+         * or stored as plaintext if [allowPlaintext]; selfCheck() shows either.
+         * [lockFile] stops two processes from generating the key at once.
          */
-        fun create(): Crypto = runCatching {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-            Crypto(existing ?: generateKey())
+        fun create(lockFile: File, allowPlaintext: Boolean): Crypto = runCatching {
+            lockFile.parentFile?.mkdirs()
+            RandomAccessFile(lockFile, "rw").use { file ->
+                file.channel.lock().use { Crypto(loadOrCreateKey(), allowPlaintext) }
+            }
         }.getOrElse { t ->
-            Log.w(TAG, "Keystore unavailable, storing plaintext", t)
-            Crypto(null)
+            Log.w(TAG, "Keystore unavailable, plaintext fallback=$allowPlaintext", t)
+            Crypto(null, allowPlaintext)
+        }
+
+        /** Replaces the key only when it is unreadable twice in a row, not on other errors. */
+        private fun loadOrCreateKey(): SecretKey {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            repeat(2) {
+                try {
+                    return keyStore.getKey(KEY_ALIAS, null) as? SecretKey ?: generateKey()
+                } catch (e: UnrecoverableKeyException) {
+                    Log.w(TAG, "key unreadable", e)
+                } catch (e: KeyPermanentlyInvalidatedException) {
+                    Log.w(TAG, "key invalidated", e)
+                }
+            }
+            keyStore.deleteEntry(KEY_ALIAS)
+            return generateKey()
         }
 
         private fun generateKey(): SecretKey {

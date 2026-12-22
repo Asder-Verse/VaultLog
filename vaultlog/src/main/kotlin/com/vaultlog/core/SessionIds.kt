@@ -10,6 +10,10 @@ internal object SessionIds {
 
     private val random = SecureRandom()
 
+    /** Creation time encoded in [sessionId], or null if it is not one of ours. */
+    fun timestampOf(sessionId: String): Long? =
+        sessionId.takeIf { it.length == 36 }?.replace("-", "")?.take(12)?.toLongOrNull(16)
+
     fun new(nowMillis: Long = System.currentTimeMillis()): String {
         val bytes = ByteArray(16)
         random.nextBytes(bytes)
