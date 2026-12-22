@@ -303,7 +303,7 @@ public object VaultLog {
     public fun selfCheck(): String {
         val ints = internals
             ?: return "VaultLog NOT INITIALIZED — call VaultLog.init in Application.onCreate"
-        val status = "VaultLog ok session=${ints.store.sessionId} " +
+        val status = "VaultLog ok enabled=$enabled session=${ints.store.sessionId} " +
             "crashlytics=${ints.crashlyticsSink != null} encrypted=${ints.crypto.available} " +
             "uploader=${ints.uploader != null} lastUpload=${ints.lastUpload} " +
             "dropped=${ints.pipeline.droppedCount.get()}"

@@ -118,6 +118,7 @@ public class UploadWorkerTest {
 
         restart()
         assertFalse(VaultLog.isEnabled)
+        assertTrue(VaultLog.selfCheck().contains("enabled=false"))
         VaultLog.setEnabled(true)
         restart()
         assertTrue(VaultLog.isEnabled)

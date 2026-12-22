@@ -414,7 +414,7 @@ val cleared = VaultLog.clearLogs()
 
 This also removes the user ID and custom keys and cancels queued uploads. Copies already uploaded and Crashlytics data are not touched. It returns `false` if it timed out or another running process still holds a session.
 
-`VaultLog.selfCheck()` shows whether logging and uploads work. `uploader=true` only means a destination is set; `lastUpload` is the latest result since app start (`none`, `ok`, `retrying` or `failed`, with the cause).
+`VaultLog.selfCheck()` shows whether logging and uploads work. `enabled=false` means the kill switch is on. `uploader=true` only means a destination is set; `lastUpload` is the latest result since app start (`none`, `ok`, `retrying` or `failed`, with the cause).
 
 Storage configuration is intentionally immutable after initialization.
 
