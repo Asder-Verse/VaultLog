@@ -37,6 +37,7 @@ public class SessionMeta(
     public val startedAtEpochMillis: Long,
     /** "crash" | "anr" | "native" | null while unknown/clean. */
     public val exitReason: String?,
+    internal val pid: Int? = null,
 )
 
 /** Outcome of a [com.vaultlog.upload.LogUploader.upload] attempt. */

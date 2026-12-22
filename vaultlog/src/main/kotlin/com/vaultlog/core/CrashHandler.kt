@@ -11,16 +11,17 @@ import com.vaultlog.store.SessionStore
 internal class CrashHandler(
     private val pipeline: LogPipeline,
     private val store: SessionStore,
+    private val isEnabled: () -> Boolean = { true },
     private val delegate: Thread.UncaughtExceptionHandler?,
 ) : Thread.UncaughtExceptionHandler {
 
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
-        runCatching {
+        if (isEnabled()) runCatching {
+            store.markExit("crash")
             pipeline.offer(
                 LogLevel.ERROR, "VaultLog",
                 "FATAL uncaught exception on thread ${thread.name}", throwable,
             )
-            store.markExit("crash")
             pipeline.flushOnCrash(timeoutMs = 2_000)
         }
         delegate?.uncaughtException(thread, throwable)

@@ -20,6 +20,7 @@ import com.vaultlog.store.Crypto
 import com.vaultlog.store.SessionStore
 import com.vaultlog.upload.LogUploader
 import com.vaultlog.upload.UploadScheduler
+import java.io.File
 import kotlin.concurrent.thread
 
 /**
@@ -51,6 +52,8 @@ public object VaultLog {
     @Volatile private var internals: Internals? = null
     @Volatile private var enabled: Boolean = true
 
+    internal val isEnabled: Boolean get() = enabled
+
     @JvmStatic
     @JvmOverloads
     public fun init(context: Context, configure: VaultLogConfigBuilder.() -> Unit = {}) {
@@ -63,7 +66,14 @@ public object VaultLog {
 
             val sessionStart = System.currentTimeMillis()
             val sessionId = SessionIds.new(sessionStart)
-            val crypto = if (builder.localStore.encrypted) Crypto.create() else Crypto.disabled()
+            val crypto = if (builder.localStore.encrypted) {
+                Crypto.create(
+                    lockFile = File(SessionStore.rootDir(app), "key.lock"),
+                    allowPlaintext = builder.localStore.allowPlaintextFallback,
+                )
+            } else {
+                Crypto.disabled()
+            }
             val appVersion = runCatching {
                 app.packageManager.getPackageInfo(app.packageName, 0).versionName
             }.getOrNull() ?: "?"
@@ -98,7 +108,7 @@ public object VaultLog {
             // Installed after Firebase init so Crashlytics' handler is our delegate:
             // chain = VaultLog (flush) -> Crashlytics (report) -> system.
             val previous = Thread.getDefaultUncaughtExceptionHandler()
-            Thread.setDefaultUncaughtExceptionHandler(CrashHandler(pipeline, store, previous))
+            Thread.setDefaultUncaughtExceptionHandler(CrashHandler(pipeline, store, ::enabled, previous))
 
             registerFlushHooks(app, pipeline)
 
@@ -117,6 +127,7 @@ public object VaultLog {
                         uploaderConfigured = builder.uploader != null,
                         autoUploadCrashSessions = builder.autoUploadCrashSessions,
                         uploadOptions = builder.upload,
+                        isEnabled = ::enabled,
                     ).run()
                 }
             }
@@ -182,6 +193,7 @@ public object VaultLog {
         val ints = internals ?: return
         ints.crashlyticsSink?.setUser(userId)
         ints.store.setUser(userId)
+        ints.pipeline.saveMeta()
     }
 
     @JvmStatic
@@ -189,9 +201,10 @@ public object VaultLog {
         val ints = internals ?: return
         ints.crashlyticsSink?.setKey(key, value)
         ints.store.setKey(key, value)
+        ints.pipeline.saveMeta()
     }
 
-    /** Remote kill switch — bind to Remote Config / consent state. */
+    /** Kill switch: when off, nothing is logged (crashes included) and no upload runs. */
     @JvmStatic
     public fun setEnabled(value: Boolean) {
         enabled = value
@@ -218,6 +231,7 @@ public object VaultLog {
     /** Uploads the live session as-is (wire to a "Report a problem" action). */
     @JvmStatic
     public fun uploadCurrentSession() {
+        if (!enabled) return
         val ints = internals ?: return
         if (ints.uploader == null) return
         ints.pipeline.flush(timeoutMs = 2_000)
@@ -227,10 +241,11 @@ public object VaultLog {
     /** Uploads all sealed, not-yet-uploaded sessions (wire to a remote pull flag). */
     @JvmStatic
     public fun uploadPendingSessions() {
+        if (!enabled) return
         val ints = internals ?: return
         if (ints.uploader == null) return
         for (dir in SessionStore.sessionDirs(ints.appContext)) {
-            if (dir.name.startsWith("${ints.store.sessionId}__")) continue
+            if (SessionStore.isLive(dir)) continue
             if (SessionStore.isUploaded(dir)) continue
             UploadScheduler.enqueue(ints.appContext, dir.name.substringBefore("__"), ints.uploadOptions)
         }

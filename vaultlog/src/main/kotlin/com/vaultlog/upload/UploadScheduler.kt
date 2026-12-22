@@ -1,6 +1,7 @@
 package com.vaultlog.upload
 
 import android.content.Context
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -25,6 +26,15 @@ internal object UploadScheduler {
             .setRequiresBatteryNotLow(options.requireBatteryNotLow)
             .build()
 
+    /**
+     * Runs [block] if WorkManager is usable here. Secondary processes often have
+     * none; their sessions are uploaded by the main process at its next start.
+     */
+    private fun withWorkManager(context: Context, block: (WorkManager) -> Unit) {
+        runCatching { block(WorkManager.getInstance(context)) }
+            .onFailure { Log.w("VaultLog", "WorkManager unavailable, upload not scheduled", it) }
+    }
+
     /** Routine shipping of all sealed sessions; see [UploadOptions.periodicSweepHours]. */
     fun schedulePeriodicSweep(context: Context, everyHours: Long, options: UploadOptions) {
         val request = PeriodicWorkRequestBuilder<SweepWorker>(
@@ -32,11 +42,9 @@ internal object UploadScheduler {
         )
             .setConstraints(constraints(options))
             .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            "vaultlog-sweep",
-            ExistingPeriodicWorkPolicy.KEEP,
-            request,
-        )
+        withWorkManager(context) {
+            it.enqueueUniquePeriodicWork("vaultlog-sweep", ExistingPeriodicWorkPolicy.KEEP, request)
+        }
     }
 
     fun enqueue(context: Context, sessionId: String, options: UploadOptions) {
@@ -48,10 +56,8 @@ internal object UploadScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
 
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            "vaultlog-upload-$sessionId",
-            ExistingWorkPolicy.KEEP,
-            request,
-        )
+        withWorkManager(context) {
+            it.enqueueUniqueWork("vaultlog-upload-$sessionId", ExistingWorkPolicy.KEEP, request)
+        }
     }
 }

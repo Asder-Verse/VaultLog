@@ -84,14 +84,20 @@ public class CrashlyticsOptions internal constructor() {
 }
 
 public class LocalStoreOptions internal constructor() {
-    /** Global cap across all sessions; oldest sessions are evicted first. */
+    /** Global cap; evicts oldest sessions, then the live session's oldest chunks. */
     public var maxTotalBytes: Long = 20L * 1024 * 1024
 
     /** Sessions older than this are deleted at startup. */
     public var retentionDays: Int = 7
 
-    /** AES-GCM at rest (Tink keyset wrapped by an Android Keystore master key). */
+    /** AES-256-GCM at rest with a non-exportable Android Keystore key. */
     public var encrypted: Boolean = true
+
+    /**
+     * What to do when the Keystore fails: false (default) drops the affected
+     * local logs and counts them in selfCheck(); true stores them unencrypted.
+     */
+    public var allowPlaintextFallback: Boolean = false
 
     /** A chunk file is sealed and a new one opened past this size. */
     public var chunkBytes: Int = 256 * 1024

@@ -110,9 +110,11 @@ CONFIGURATION
 -------------
 Init options (defaults):
   crashlytics.minLevel      INFO      DEBUG/VERBOSE never leave the device
-  localStore.maxTotalBytes  20 MB     global cap, oldest sessions evicted
+  localStore.maxTotalBytes  20 MB     global cap, oldest logs evicted
   localStore.retentionDays  7         align with data-retention policy
   localStore.encrypted      true      Android Keystore AES-256-GCM
+  localStore.allowPlaintextFallback
+                            false     store unencrypted if Keystore fails
   logcatMirror              true      off if the host already logs to logcat
   enabled                   true      kill switch
 
@@ -124,9 +126,10 @@ Storage knobs are deliberately init-only.
 
 DESIGN DETAILS
 --------------
-Zero-loss, stated precisely: nothing is dropped by policy. Batches
-flush on 50 entries / 2 seconds / any ERROR / lifecycle stop / crash.
-The only loss window is a hard process kill inside one batch window.
+Zero-loss, stated precisely: batches flush on 50 entries / 2 seconds /
+any ERROR / lifecycle stop / crash, so a hard process kill loses at most
+one batch. Queue overflow, write failures and Keystore failures drop
+entries too; those are counted in selfCheck().
 Intercepted crashes flush synchronously under a 2-second watchdog
 before delegating to the Crashlytics handler.
 
@@ -140,8 +143,8 @@ Encryption without dependencies: each write-batch is an independent
 length-prefixed AES-256-GCM frame under a non-exportable Android
 Keystore key. No Tink (its transitive protobuf conflicts with hosts
 that pin protobuf-javalite); no deprecated security-crypto. A flagged
-frame format means a rare Keystore failure degrades one batch to marked
-plaintext instead of dropping it.
+frame format supports opt-in plaintext fallback; by default a Keystore
+failure drops the affected batch and counts it.
 
 Non-fatals that respect the 8-slot cap: issue(fingerprint, t) records
 the first occurrence per fingerprint as a real non-fatal; repeats
