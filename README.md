@@ -7,6 +7,12 @@
 
 Every log line survives on the device, encrypted. Crashlytics gets a budget-managed subset that never overflows its buffer. The full session log is one lookup away from any crash report.
 
+## 🎬 Watch: How VaultLog Works
+
+https://github.com/user-attachments/assets/bec2ac4f-befa-46c4-b96e-c0ba2dfd4218
+
+An animated 5-minute walkthrough, from the first log line to finding the full log for a crash. [Download in Full HD (98 MB)](https://github.com/Asder-Verse/VaultLog/releases/download/v0.3.0/VaultLog-story-v2.mp4).
+
 ---
 
 ## 📖 Table of Contents
@@ -613,7 +619,7 @@ vaultlog/
 
 - 🏗️ [**Technical Design**](https://docs.google.com/document/d/1eI4Wq3N44DtMmLHf5lmUnjaOXtTJ2JMzqnjmCMrMXA8/edit?usp=drive_link)
 
-- 🚀 [**Integration Guide (v0.2)**](https://docs.google.com/document/d/1hgeN2r7CHpt1os1o0_e1mf405o5S19I2ghVTB_VPNsA/edit?usp=drive_link)
+- 🚀 [**Integration Guide (v0.3)**](https://docs.google.com/document/d/1hgeN2r7CHpt1os1o0_e1mf405o5S19I2ghVTB_VPNsA/edit?usp=drive_link)
 
 - 🌐 [**Diagnostics API Spec — Host Server**](https://docs.google.com/document/d/1wss6CVQvtGeFGbS2ZO2M0sEF4kY4-Fs5dfr0Dl1TftQ/edit?usp=drive_link)
 
